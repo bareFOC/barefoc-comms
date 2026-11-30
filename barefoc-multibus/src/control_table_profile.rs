@@ -16,9 +16,9 @@
 //! - `GoalTorqueFF` (0x1AC): writes publish the torque-feedforward setpoint into
 //!   the live [`ControlTable`].
 
-use barefoc::control_table::*;
-use barefoc::traits::bootloader::BootloaderHandoff;
-use barefoc::traits::storage::ConfigStorage;
+use barefoc_core::control_table::*;
+use barefoc_core::traits::bootloader::BootloaderHandoff;
+use barefoc_core::traits::storage::ConfigStorage;
 
 use crate::table::{HookResult, RegEntry, RegMap};
 
@@ -411,7 +411,7 @@ pub fn sync_all_to_map<S, B>(map: &mut RegMap<ControlTableContext<S, B>, CONTROL
     let _ = map.set(REG_TOTAL_REVOLUTIONS as u16, &t.total_revolutions().to_le_bytes());
     let mut fault_bytes = [0u8; FAULT_HISTORY_SLOTS * FAULT_RECORD_SIZE];
     for i in 0..FAULT_HISTORY_SLOTS {
-        let rec = t.fault_record(i).unwrap_or(barefoc::control_table::FaultRecord {
+        let rec = t.fault_record(i).unwrap_or(barefoc_core::control_table::FaultRecord {
             code: 0,
             zone: 0,
             timestamp_ms: 0,

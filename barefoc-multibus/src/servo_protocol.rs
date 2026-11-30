@@ -387,7 +387,7 @@ fn decode_setpoint(bytes: &[u8]) -> Option<f32> {
 pub fn apply_sync_write_to_assembly<const M: usize, const S: usize, const N: usize, const MAX_PARAMS: usize>(
     packet: &ServoPacket<MAX_PARAMS>,
     router: &MultiIdRouter<N>,
-    assembly: &mut barefoc::kinematics::ActuatorAssembly<M, S>,
+    assembly: &mut barefoc_core::kinematics::ActuatorAssembly<M, S>,
 ) -> usize {
     let mut targets = [AtomicSyncSetpoint { joint_index: 0, setpoint_rad: 0.0 }; N];
     let count = parse_sync_write_setpoints(packet, router, &mut targets);
@@ -501,7 +501,7 @@ mod tests {
     #[test]
     fn test_apply_sync_write_to_assembly() {
         let router = MultiIdRouter::new(10, [1, 2, 3, 4]);
-        let mut assembly = barefoc::kinematics::ActuatorAssembly::<4, 4>::new();
+        let mut assembly = barefoc_core::kinematics::ActuatorAssembly::<4, 4>::new();
 
         let val1 = 1.234f32.to_le_bytes();
         let val2 = (-2.345f32).to_le_bytes();

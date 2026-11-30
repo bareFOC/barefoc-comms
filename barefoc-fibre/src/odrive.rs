@@ -1,7 +1,7 @@
 //! ODrive GUI and odrivetool compatibility schema and endpoint mappings.
 //!
 //! Provides preconfigured schemas and endpoint definitions mapping
-//! `barefoc::motor::MotorConfig` to the canonical ODrive interface:
+//! `barefoc_core::motor::MotorConfig` to the canonical ODrive interface:
 //! - `vbus_voltage`: DC bus voltage
 //! - `axis0.target_velocity`: target velocity setpoint
 //! - `axis0.current_q`: measured quadrature current
@@ -16,9 +16,9 @@ use crate::schema::Endpoint0Handler;
 use crate::server::Endpoint;
 
 #[cfg(feature = "barefoc")]
-use barefoc::common::time::Clock;
+use barefoc_core::common::time::Clock;
 #[cfg(feature = "barefoc")]
-use barefoc::motor::base::MotorConfig;
+use barefoc_core::motor::base::MotorConfig;
 
 /// Canonical minified JSON interface manifest for ODrive GUI / odrivetool.
 pub const BAREFOC_ODRIVE_JSON: &str = r#"[{"name":"vbus_voltage","id":1,"type":"float","access":"r"},{"name":"axis0","type":"object","members":[{"name":"target_velocity","id":2,"type":"float","access":"rw"},{"name":"current_q","id":3,"type":"float","access":"r"},{"name":"shaft_angle","id":4,"type":"float","access":"r"},{"name":"shaft_velocity","id":5,"type":"float","access":"r"}]}]"#;
@@ -287,7 +287,7 @@ pub fn make_axis_context_endpoints<'a, C: Clock>() -> [Endpoint<BareFocAxisConte
 mod tests {
     use super::*;
     use crate::server::FibreServer;
-    use barefoc::motor::base::{MotorConfig, NullClock};
+    use barefoc_core::motor::base::{MotorConfig, NullClock};
 
     #[test]
     fn test_odrive_schema_initialization() {

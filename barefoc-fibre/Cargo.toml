@@ -8,20 +8,20 @@ rust-version.workspace = true
 description = "Pure-Rust, no_std Fibre RPC protocol implementation compatible with ODrive GUI and odrivetool."
 
 [dependencies]
-barefoc = { path = "../../barefoc-core", default-features = false, features = ["boot"], optional = true }
+barefoc-core = { path = "../../barefoc-core", default-features = false, features = ["boot"], optional = true }
 embedded-io = { workspace = true, optional = true }
 defmt = { workspace = true, optional = true }
 
 [dev-dependencies]
-barefoc = { path = "../../barefoc-core", default-features = false, features = ["boot"] }
+barefoc-core = { path = "../../barefoc-core", default-features = false, features = ["boot"] }
 
 
 [features]
 default = ["std", "barefoc", "embedded-io"]
-std = ["barefoc?/std"]
-barefoc = ["dep:barefoc"]
+std = ["barefoc-core?/std"]
+barefoc = ["dep:barefoc-core"]
 embedded-io = ["dep:embedded-io"]
-defmt = ["dep:defmt", "barefoc?/defmt"]
+defmt = ["dep:defmt", "barefoc-core?/defmt"]
 
 [lints]
 workspace = true

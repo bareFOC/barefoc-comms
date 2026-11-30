@@ -31,12 +31,12 @@
 //! All new queries preserve the legacy `TM`/`TU`/`TW`/`LT` grammar. Unequipped
 //! floating-point channels report `NAN`.
 
-use barefoc::control_table::{
+use barefoc_core::control_table::{
     ControlTable, OperatingMode, TopologyPreset, REG_NODE_ID, REG_POS_P_GAIN, REG_VEL_P_GAIN,
 };
-use barefoc::traits::bootloader::BootloaderHandoff;
-use barefoc::traits::storage::ConfigStorage;
-use barefoc::traits::uid::{HardwareUid, MAX_UID_BYTES};
+use barefoc_core::traits::bootloader::BootloaderHandoff;
+use barefoc_core::traits::storage::ConfigStorage;
+use barefoc_core::traits::uid::{HardwareUid, MAX_UID_BYTES};
 
 const MAX_NAME_LEN: usize = 15;
 
@@ -891,10 +891,10 @@ mod tests {
         table.feed_watchdog();
         table.set_cpu_load_pct(37);
         table.set_hardware_capabilities(
-            barefoc::control_table::capabilities::DUAL_ENCODER
-                | barefoc::control_table::capabilities::POWER_TELEMETRY,
+            barefoc_core::control_table::capabilities::DUAL_ENCODER
+                | barefoc_core::control_table::capabilities::POWER_TELEMETRY,
         );
-        table.set_error_flag_ext(barefoc::control_table::error_flags_ext::STALL_DETECTED);
+        table.set_error_flag_ext(barefoc_core::control_table::error_flags_ext::STALL_DETECTED);
 
         let mut storage = MockStorage { save_count: 0 };
         let mut boot = MockBootloader { entered: false };

@@ -633,47 +633,47 @@ impl KinematicsCommander {
 /// - `'D'` : Motor D control and configuration
 /// - `'K'` : Robotics kinematics, transmissions, and topology routing
 #[cfg(feature = "barefoc")]
-pub struct Commander4Axis<C: barefoc::common::time::Clock = barefoc::motor::base::NullClock> {
+pub struct Commander4Axis<C: barefoc_core::common::time::Clock = barefoc_core::motor::base::NullClock> {
     /// Underlying generic commander for scans, verbose configuration, and custom callbacks.
     pub commander: crate::commander::Commander<20>,
     /// Axis A motor configuration.
-    pub motor_a: barefoc::motor::base::MotorConfig<C>,
+    pub motor_a: barefoc_core::motor::base::MotorConfig<C>,
     /// Axis B motor configuration.
-    pub motor_b: barefoc::motor::base::MotorConfig<C>,
+    pub motor_b: barefoc_core::motor::base::MotorConfig<C>,
     /// Axis C motor configuration.
-    pub motor_c: barefoc::motor::base::MotorConfig<C>,
+    pub motor_c: barefoc_core::motor::base::MotorConfig<C>,
     /// Axis D motor configuration.
-    pub motor_d: barefoc::motor::base::MotorConfig<C>,
+    pub motor_d: barefoc_core::motor::base::MotorConfig<C>,
     /// Multi-axis kinematics configuration.
     pub kinematics: KinematicsConfig,
 }
 
 #[cfg(feature = "barefoc")]
-impl Commander4Axis<barefoc::motor::base::NullClock> {
+impl Commander4Axis<barefoc_core::motor::base::NullClock> {
     /// Create a new 4-axis commander with standard default configuration and null clock.
     pub fn new() -> Self {
-        let clock = barefoc::motor::base::NullClock;
+        let clock = barefoc_core::motor::base::NullClock;
         Self::new_with_clock(&clock)
     }
 }
 
 #[cfg(feature = "barefoc")]
-impl Default for Commander4Axis<barefoc::motor::base::NullClock> {
+impl Default for Commander4Axis<barefoc_core::motor::base::NullClock> {
     fn default() -> Self {
         Self::new()
     }
 }
 
 #[cfg(feature = "barefoc")]
-impl<C: barefoc::common::time::Clock> Commander4Axis<C> {
+impl<C: barefoc_core::common::time::Clock> Commander4Axis<C> {
     /// Create a new 4-axis commander with clock reference.
     pub fn new_with_clock(clock: &C) -> Self {
         Self {
             commander: crate::commander::Commander::new(),
-            motor_a: barefoc::motor::base::MotorConfig::new(clock),
-            motor_b: barefoc::motor::base::MotorConfig::new(clock),
-            motor_c: barefoc::motor::base::MotorConfig::new(clock),
-            motor_d: barefoc::motor::base::MotorConfig::new(clock),
+            motor_a: barefoc_core::motor::base::MotorConfig::new(clock),
+            motor_b: barefoc_core::motor::base::MotorConfig::new(clock),
+            motor_c: barefoc_core::motor::base::MotorConfig::new(clock),
+            motor_d: barefoc_core::motor::base::MotorConfig::new(clock),
             kinematics: KinematicsConfig::default(),
         }
     }
@@ -681,10 +681,10 @@ impl<C: barefoc::common::time::Clock> Commander4Axis<C> {
     /// Builder method configuring custom motors.
     pub fn with_motors(
         mut self,
-        a: barefoc::motor::base::MotorConfig<C>,
-        b: barefoc::motor::base::MotorConfig<C>,
-        c: barefoc::motor::base::MotorConfig<C>,
-        d: barefoc::motor::base::MotorConfig<C>,
+        a: barefoc_core::motor::base::MotorConfig<C>,
+        b: barefoc_core::motor::base::MotorConfig<C>,
+        c: barefoc_core::motor::base::MotorConfig<C>,
+        d: barefoc_core::motor::base::MotorConfig<C>,
     ) -> Self {
         self.motor_a = a;
         self.motor_b = b;

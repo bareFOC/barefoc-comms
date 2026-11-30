@@ -25,15 +25,15 @@
 #![allow(non_snake_case)]
 #![allow(clippy::too_many_arguments)]
 
-use barefoc::common::filter::LowPassFilter;
-use barefoc::common::pid::PIDController;
-use barefoc::common::time::Clock;
-use barefoc::math::isset;
-use barefoc::motor::base::{FOCMotor, MotorConfig};
-use barefoc::motor::enums::{FOCModulationType, MotionControlType, TorqueControlType};
-use barefoc::traits::current_sense::CurrentSense;
-use barefoc::traits::driver::FOCDriver;
-use barefoc::traits::sensor::Sensor;
+use barefoc_core::common::filter::LowPassFilter;
+use barefoc_core::common::pid::PIDController;
+use barefoc_core::common::time::Clock;
+use barefoc_core::math::isset;
+use barefoc_core::motor::base::{FOCMotor, MotorConfig};
+use barefoc_core::motor::enums::{FOCModulationType, MotionControlType, TorqueControlType};
+use barefoc_core::traits::current_sense::CurrentSense;
+use barefoc_core::traits::driver::FOCDriver;
+use barefoc_core::traits::sensor::Sensor;
 
 use crate::commander::VerboseMode;
 
@@ -680,7 +680,7 @@ impl MotorCommander {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use barefoc::motor::base::NullClock;
+    use barefoc_core::motor::base::NullClock;
 
     #[test]
     fn test_target_command_parsing() {

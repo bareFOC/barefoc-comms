@@ -48,7 +48,7 @@ pub fn is_i3c_bootloader_strobe(ccc: u8, defining: u8) -> bool {
 /// Designed to be called directly inside an interrupt service routine (ISR)
 /// or high-priority interrupt executor task to preempt starved application tasks.
 #[cfg(feature = "control-table")]
-pub fn multibus_isr_strobe_hook<B: barefoc::traits::bootloader::BootloaderHandoff>(
+pub fn multibus_isr_strobe_hook<B: barefoc_core::traits::bootloader::BootloaderHandoff>(
     frame: &[u8],
     bootloader: &mut B,
 ) -> bool {
@@ -73,7 +73,7 @@ mod tests {
     }
 
     #[cfg(feature = "control-table")]
-    impl barefoc::traits::bootloader::BootloaderHandoff for MockBootloader {
+    impl barefoc_core::traits::bootloader::BootloaderHandoff for MockBootloader {
         fn enter_bootloader(&mut self) -> ! {
             self.entered = true;
             panic!("MOCK_BOOTLOADER_ENTERED");

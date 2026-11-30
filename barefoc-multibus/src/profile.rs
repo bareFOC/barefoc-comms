@@ -423,8 +423,8 @@ pub fn refresh_telemetry_multi<const N: usize, B: RegisterBridge, const CAP: usi
 #[cfg(all(test, feature = "std"))]
 mod tests {
     use super::*;
-    use barefoc::motor::base::MotorConfig;
-    use barefoc::motor::base::NullClock;
+    use barefoc_core::motor::base::MotorConfig;
+    use barefoc_core::motor::base::NullClock;
     use crate::client::RegClientI2c;
     use crate::table::Error as MapError;
     use crate::transport::{RegServer, TargetTransport};

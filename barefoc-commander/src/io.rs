@@ -251,7 +251,7 @@ mod tests {
     #[test]
     #[cfg(feature = "embedded-io")]
     fn test_process_stream_with_motor_command() {
-        use barefoc::motor::base::{MotorConfig, NullClock};
+        use barefoc_core::motor::base::{MotorConfig, NullClock};
         use crate::commander::VerboseMode;
         use crate::motor::MotorCommander;
 

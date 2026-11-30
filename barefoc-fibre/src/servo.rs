@@ -1,11 +1,11 @@
 //! Fibre RPC schema and endpoints for Dynamixel-grade Smart Servo Control Table.
 
-use barefoc::control_table::{
+use barefoc_core::control_table::{
     ControlTable, OperatingMode, TopologyPreset, REG_ACCELERATION_LIMIT, REG_POS_P_GAIN,
     REG_VELOCITY_LIMIT, REG_VEL_P_GAIN,
 };
-use barefoc::traits::bootloader::BootloaderHandoff;
-use barefoc::traits::storage::ConfigStorage;
+use barefoc_core::traits::bootloader::BootloaderHandoff;
+use barefoc_core::traits::storage::ConfigStorage;
 
 use crate::schema::Endpoint0Handler;
 use crate::server::Endpoint;
