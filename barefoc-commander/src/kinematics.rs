@@ -615,33 +615,27 @@ impl KinematicsCommander {
     }
 }
 
-/// Four-axis multi-motor and kinematics command dispatcher helper.
+/// Multi-axis Commander assembly combining `N` `MotorConfig` instances and a `KinematicsConfig`.
 ///
 /// Registers and coordinates:
-/// - `'A'` : Motor A control and configuration
-/// - `'B'` : Motor B control and configuration
-/// - `'C'` : Motor C control and configuration
-/// - `'D'` : Motor D control and configuration
+/// - `'A'..` (up to `N` axes) : Motor control and configuration
 /// - `'K'` : Robotics kinematics, transmissions, and 1-DOF/2-DOF coupling
 #[cfg(feature = "barefoc")]
-pub struct Commander4Axis<C: barefoc_core::common::time::Clock = barefoc_core::motor::base::NullClock> {
+pub struct CommanderNAxis<
+    const N: usize = 4,
+    C: barefoc_core::common::time::Clock = barefoc_core::motor::base::NullClock,
+> {
     /// Underlying generic commander for scans, verbose configuration, and custom callbacks.
     pub commander: crate::commander::Commander<20>,
-    /// Axis A motor configuration.
-    pub motor_a: barefoc_core::motor::base::MotorConfig<C>,
-    /// Axis B motor configuration.
-    pub motor_b: barefoc_core::motor::base::MotorConfig<C>,
-    /// Axis C motor configuration.
-    pub motor_c: barefoc_core::motor::base::MotorConfig<C>,
-    /// Axis D motor configuration.
-    pub motor_d: barefoc_core::motor::base::MotorConfig<C>,
+    /// Per-axis motor configurations (`0..N`).
+    pub motors: [barefoc_core::motor::base::MotorConfig<C>; N],
     /// Multi-axis kinematics configuration.
     pub kinematics: KinematicsConfig,
 }
 
 #[cfg(feature = "barefoc")]
-impl Commander4Axis<barefoc_core::motor::base::NullClock> {
-    /// Create a new 4-axis commander with standard default configuration and null clock.
+impl<const N: usize> CommanderNAxis<N, barefoc_core::motor::base::NullClock> {
+    /// Create a new N-axis commander with standard default configuration and null clock.
     pub fn new() -> Self {
         let clock = barefoc_core::motor::base::NullClock;
         Self::new_with_clock(&clock)
@@ -649,38 +643,26 @@ impl Commander4Axis<barefoc_core::motor::base::NullClock> {
 }
 
 #[cfg(feature = "barefoc")]
-impl Default for Commander4Axis<barefoc_core::motor::base::NullClock> {
+impl<const N: usize> Default for CommanderNAxis<N, barefoc_core::motor::base::NullClock> {
     fn default() -> Self {
         Self::new()
     }
 }
 
 #[cfg(feature = "barefoc")]
-impl<C: barefoc_core::common::time::Clock> Commander4Axis<C> {
-    /// Create a new 4-axis commander with clock reference.
+impl<const N: usize, C: barefoc_core::common::time::Clock> CommanderNAxis<N, C> {
+    /// Create a new N-axis commander with clock reference.
     pub fn new_with_clock(clock: &C) -> Self {
         Self {
             commander: crate::commander::Commander::new(),
-            motor_a: barefoc_core::motor::base::MotorConfig::new(clock),
-            motor_b: barefoc_core::motor::base::MotorConfig::new(clock),
-            motor_c: barefoc_core::motor::base::MotorConfig::new(clock),
-            motor_d: barefoc_core::motor::base::MotorConfig::new(clock),
+            motors: core::array::from_fn(|_| barefoc_core::motor::base::MotorConfig::new(clock)),
             kinematics: KinematicsConfig::default(),
         }
     }
 
     /// Builder method configuring custom motors.
-    pub fn with_motors(
-        mut self,
-        a: barefoc_core::motor::base::MotorConfig<C>,
-        b: barefoc_core::motor::base::MotorConfig<C>,
-        c: barefoc_core::motor::base::MotorConfig<C>,
-        d: barefoc_core::motor::base::MotorConfig<C>,
-    ) -> Self {
-        self.motor_a = a;
-        self.motor_b = b;
-        self.motor_c = c;
-        self.motor_d = d;
+    pub fn with_motors(mut self, motors: [barefoc_core::motor::base::MotorConfig<C>; N]) -> Self {
+        self.motors = motors;
         self
     }
 
@@ -690,7 +672,7 @@ impl<C: barefoc_core::common::time::Clock> Commander4Axis<C> {
         self
     }
 
-    /// Parse and execute a command string across motors A..D or kinematics K.
+    /// Parse and execute a command string across motors `'A'..` (`0..N`) or kinematics `'K'`.
     pub fn run(&mut self, user_input: &str) {
         let input = user_input.trim_matches(|c| c == '\r' || c == '\n');
         if input.is_empty() {
@@ -704,19 +686,15 @@ impl<C: barefoc_core::common::time::Clock> Commander4Axis<C> {
         };
         let payload = chars.as_str().trim_start();
 
+        if id.is_ascii_uppercase() && id != 'K' {
+            let idx = (id as u8 - b'A') as usize;
+            if idx < N {
+                let _ = crate::motor::MotorCommander::handle(&mut self.motors[idx], payload);
+            }
+            return;
+        }
+
         match id {
-            'A' => {
-                let _ = crate::motor::MotorCommander::handle(&mut self.motor_a, payload);
-            }
-            'B' => {
-                let _ = crate::motor::MotorCommander::handle(&mut self.motor_b, payload);
-            }
-            'C' => {
-                let _ = crate::motor::MotorCommander::handle(&mut self.motor_c, payload);
-            }
-            'D' => {
-                let _ = crate::motor::MotorCommander::handle(&mut self.motor_d, payload);
-            }
             'K' => {
                 let _ = KinematicsCommander::handle(&mut self.kinematics, payload);
             }
@@ -750,57 +728,44 @@ impl<C: barefoc_core::common::time::Clock> Commander4Axis<C> {
         let verbose = self.commander.verbose;
         let decimals = self.commander.decimal_places;
 
+        if id.is_ascii_uppercase() && id != 'K' {
+            let idx = (id as u8 - b'A') as usize;
+            if idx < N {
+                return crate::motor::MotorCommander::handle_with_writer(
+                    &mut self.motors[idx],
+                    payload,
+                    writer,
+                    verbose,
+                    decimals,
+                );
+            }
+            return Ok(());
+        }
+
         match id {
-            'A' => {
-                crate::motor::MotorCommander::handle_with_writer(
-                    &mut self.motor_a,
-                    payload,
-                    writer,
-                    verbose,
-                    decimals,
-                )
-            }
-            'B' => {
-                crate::motor::MotorCommander::handle_with_writer(
-                    &mut self.motor_b,
-                    payload,
-                    writer,
-                    verbose,
-                    decimals,
-                )
-            }
-            'C' => {
-                crate::motor::MotorCommander::handle_with_writer(
-                    &mut self.motor_c,
-                    payload,
-                    writer,
-                    verbose,
-                    decimals,
-                )
-            }
-            'D' => {
-                crate::motor::MotorCommander::handle_with_writer(
-                    &mut self.motor_d,
-                    payload,
-                    writer,
-                    verbose,
-                    decimals,
-                )
-            }
-            'K' => {
-                KinematicsCommander::handle_with_writer(
-                    &mut self.kinematics,
-                    payload,
-                    writer,
-                    verbose,
-                    decimals,
-                )
-            }
+            'K' => KinematicsCommander::handle_with_writer(
+                &mut self.kinematics,
+                payload,
+                writer,
+                verbose,
+                decimals,
+            ),
             '?' => {
+                for i in 0..N.min(26) {
+                    let letter = b'A' + i as u8;
+                    if verbose == VerboseMode::machine_readable {
+                        writer.write_all(&[b'?', letter, b':'])?;
+                    } else {
+                        writer.write_all(&[letter, b':'])?;
+                    }
+                    writer.write_all(b"Motor ")?;
+                    writer.write_all(&[letter])?;
+                    writer.write_all(b"\r\n")?;
+                }
                 if verbose == VerboseMode::machine_readable {
-                    writer.write_all(b"?A:Motor A\r\n?B:Motor B\r\n?C:Motor C\r\nD:Motor D\r\n?K:Kinematics\r\n")?;
+                    writer.write_all(b"?K:Kinematics\r\n")?;
                 } else {
-                    writer.write_all(b"A:Motor A\r\nB:Motor B\r\nC:Motor C\r\nD:Motor D\r\nK:Kinematics\r\n")?;
+                    writer.write_all(b"K:Kinematics\r\n")?;
                 }
                 self.commander.run_with_writer(user_input, writer)
             }
@@ -985,15 +950,15 @@ mod tests {
 
     #[test]
     #[cfg(feature = "barefoc")]
-    fn test_commander_4axis_dispatch() {
-        let mut cmd4 = Commander4Axis::new();
+    fn test_commander_naxis_dispatch() {
+        let mut cmd4 = CommanderNAxis::<4>::new();
 
         // Multi-axis motor dispatch: A 10.0, B 5.0
         cmd4.run("A 10.0\n");
         cmd4.run("B 5.0\n");
 
-        assert_eq!(cmd4.motor_a.target, 10.0);
-        assert_eq!(cmd4.motor_b.target, 5.0);
+        assert_eq!(cmd4.motors[0].target, 10.0);
+        assert_eq!(cmd4.motors[1].target, 5.0);
 
         // Kinematics dispatch: KT 0 1.57
         cmd4.run("KT 0 1.57\n");
@@ -1002,14 +967,27 @@ mod tests {
         // Motor C and D
         cmd4.run("C 2.5\n");
         cmd4.run("D -1.2\n");
-        assert_eq!(cmd4.motor_c.target, 2.5);
-        assert_eq!(cmd4.motor_d.target, -1.2);
+        assert_eq!(cmd4.motors[2].target, 2.5);
+        assert_eq!(cmd4.motors[3].target, -1.2);
+
+        // 1-axis and 2-axis commanders ignore out-of-range axes
+        let mut cmd1 = CommanderNAxis::<1>::new();
+        cmd1.run("A 3.0\n");
+        cmd1.run("B 9.0\n");
+        assert_eq!(cmd1.motors[0].target, 3.0);
+
+        let mut cmd2 = CommanderNAxis::<2>::new();
+        cmd2.run("A 1.0\n");
+        cmd2.run("B 2.0\n");
+        cmd2.run("C 9.0\n");
+        assert_eq!(cmd2.motors[0].target, 1.0);
+        assert_eq!(cmd2.motors[1].target, 2.0);
     }
 
     #[test]
     #[cfg(all(feature = "barefoc", feature = "embedded-io"))]
     fn test_spec_scenarios() {
-        let mut cmd4 = Commander4Axis::new();
+        let mut cmd4 = CommanderNAxis::<4>::new();
         cmd4.commander.decimal_places = 4;
 
         // Scenario: Setting joint target via ASCII
@@ -1036,8 +1014,8 @@ mod tests {
         // THEN Motor A targets 10.0 rad/s and Motor B targets 5.0 rad/s independently.
         cmd4.run("A 10.0\n");
         cmd4.run("B 5.0\n");
-        assert_eq!(cmd4.motor_a.target, 10.0);
-        assert_eq!(cmd4.motor_b.target, 5.0);
+        assert_eq!(cmd4.motors[0].target, 10.0);
+        assert_eq!(cmd4.motors[1].target, 5.0);
     }
 
     #[test]

@@ -35,7 +35,7 @@ pub use kinematics::{
     SCMD_KIN_TOPOLOGY, SCMD_KIN_ZERO_OFFSET,
 };
 #[cfg(feature = "barefoc")]
-pub use kinematics::Commander4Axis;
+pub use kinematics::CommanderNAxis;
 #[cfg(feature = "barefoc")]
 pub use motor::{MotorCommandError, MotorCommander};
 #[cfg(feature = "barefoc")]
