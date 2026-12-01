@@ -75,7 +75,7 @@ pub fn save_config_hook<B: RegisterBridge>(
 /// Panics if any register fails registration.
 pub fn simplefoc_profile<B: RegisterBridge>(
     bridge: B,
-) -> RegMap<B, 768, 160> {
+) -> RegMap<B, 768, 176> {
     let mut map = RegMap::new(bridge);
     for id in RegisterId::ALL {
         if id == RegisterId::Position {
@@ -291,7 +291,7 @@ pub fn register_sensor_map_hook<CTX, const CAP: usize, const MAX: usize>(
 /// Panics if any register fails registration (zero silent drops).
 pub fn multi_motor_profile<const N: usize, B: RegisterBridge>(
     motors: [B; N],
-) -> RegMap<MultiMotorState<N, B>, 768, 160> {
+) -> RegMap<MultiMotorState<N, B>, 768, 176> {
     let mut map = RegMap::new(MultiMotorState::new(motors));
     for id in RegisterId::ALL {
         if id == RegisterId::Position {

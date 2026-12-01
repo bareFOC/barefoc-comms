@@ -410,18 +410,24 @@ impl KinematicsCommander {
             }
 
             SCMD_KIN_CALIBRATION => {
-                // KC <cmd> or KC
+                // KC <cmd> (or KC 2d / KC trace) or KC
                 let payload = rest.trim();
                 if payload.is_empty() {
                     Ok(config.calib_state as f32)
                 } else {
-                    let cmd = payload
-                        .parse::<u8>()
-                        .map_err(|_| KinematicsCommandError::InvalidValue)?;
+                    let cmd = if payload.eq_ignore_ascii_case("2d") {
+                        9
+                    } else if payload.eq_ignore_ascii_case("trace") {
+                        10
+                    } else {
+                        payload
+                            .parse::<u8>()
+                            .map_err(|_| KinematicsCommandError::InvalidValue)?
+                    };
                     config.calib_cmd = cmd;
                     match cmd {
-                        1 => {
-                            // Stall sweep / Start Autonomous
+                        1 | 9 | 10 => {
+                            // Stall sweep / Start Autonomous / StartAutonomous2D / StartFreedrive2D
                             config.calib_state = 1;
                         }
                         2 => {
