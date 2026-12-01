@@ -31,11 +31,11 @@ pub fn create_odrive_schema() -> Endpoint0Handler {
 /// Canonical minified JSON interface manifest for 4-axis kinematics ODrive GUI / odrivetool.
 ///
 /// Exposes:
-/// - `vbus_voltage`, `topology_mode`
+/// - `vbus_voltage`, `coupling_mask` (1-DOF/2-DOF coupling bitmask)
 /// - `axis0` through `axis3` (`target`, `current`, `shaft_angle`, `shaft_velocity`, `sensor_channel`)
 /// - `joint0` through `joint3` (`target_pos`, `present_pos`, `present_vel`, `gear_ratio`, `backlash`, `pid_p`, `pid_i`, `pid_d`)
 /// - `calib` (`command`, `state`, `progress`, `flash_status`)
-pub const BAREFOC_4AXIS_KINEMATICS_JSON: &str = r#"[{"name":"vbus_voltage","id":1,"type":"float","access":"r"},{"name":"topology_mode","id":2,"type":"uint32","access":"rw"},{"name":"axis0","type":"object","members":[{"name":"target","id":3,"type":"float","access":"rw"},{"name":"current","id":4,"type":"float","access":"r"},{"name":"shaft_angle","id":5,"type":"float","access":"r"},{"name":"shaft_velocity","id":6,"type":"float","access":"r"},{"name":"sensor_channel","id":7,"type":"uint32","access":"rw"}]},{"name":"axis1","type":"object","members":[{"name":"target","id":8,"type":"float","access":"rw"},{"name":"current","id":9,"type":"float","access":"r"},{"name":"shaft_angle","id":10,"type":"float","access":"r"},{"name":"shaft_velocity","id":11,"type":"float","access":"r"},{"name":"sensor_channel","id":12,"type":"uint32","access":"rw"}]},{"name":"axis2","type":"object","members":[{"name":"target","id":13,"type":"float","access":"rw"},{"name":"current","id":14,"type":"float","access":"r"},{"name":"shaft_angle","id":15,"type":"float","access":"r"},{"name":"shaft_velocity","id":16,"type":"float","access":"r"},{"name":"sensor_channel","id":17,"type":"uint32","access":"rw"}]},{"name":"axis3","type":"object","members":[{"name":"target","id":18,"type":"float","access":"rw"},{"name":"current","id":19,"type":"float","access":"r"},{"name":"shaft_angle","id":20,"type":"float","access":"r"},{"name":"shaft_velocity","id":21,"type":"float","access":"r"},{"name":"sensor_channel","id":22,"type":"uint32","access":"rw"}]},{"name":"joint0","type":"object","members":[{"name":"target_pos","id":23,"type":"float","access":"rw"},{"name":"present_pos","id":24,"type":"float","access":"r"},{"name":"present_vel","id":25,"type":"float","access":"r"},{"name":"gear_ratio","id":26,"type":"float","access":"rw"},{"name":"backlash","id":27,"type":"float","access":"rw"},{"name":"pid_p","id":28,"type":"float","access":"rw"},{"name":"pid_i","id":29,"type":"float","access":"rw"},{"name":"pid_d","id":30,"type":"float","access":"rw"}]},{"name":"joint1","type":"object","members":[{"name":"target_pos","id":31,"type":"float","access":"rw"},{"name":"present_pos","id":32,"type":"float","access":"r"},{"name":"present_vel","id":33,"type":"float","access":"r"},{"name":"gear_ratio","id":34,"type":"float","access":"rw"},{"name":"backlash","id":35,"type":"float","access":"rw"},{"name":"pid_p","id":36,"type":"float","access":"rw"},{"name":"pid_i","id":37,"type":"float","access":"rw"},{"name":"pid_d","id":38,"type":"float","access":"rw"}]},{"name":"joint2","type":"object","members":[{"name":"target_pos","id":39,"type":"float","access":"rw"},{"name":"present_pos","id":40,"type":"float","access":"r"},{"name":"present_vel","id":41,"type":"float","access":"r"},{"name":"gear_ratio","id":42,"type":"float","access":"rw"},{"name":"backlash","id":43,"type":"float","access":"rw"},{"name":"pid_p","id":44,"type":"float","access":"rw"},{"name":"pid_i","id":45,"type":"float","access":"rw"},{"name":"pid_d","id":46,"type":"float","access":"rw"}]},{"name":"joint3","type":"object","members":[{"name":"target_pos","id":47,"type":"float","access":"rw"},{"name":"present_pos","id":48,"type":"float","access":"r"},{"name":"present_vel","id":49,"type":"float","access":"r"},{"name":"gear_ratio","id":50,"type":"float","access":"rw"},{"name":"backlash","id":51,"type":"float","access":"rw"},{"name":"pid_p","id":52,"type":"float","access":"rw"},{"name":"pid_i","id":53,"type":"float","access":"rw"},{"name":"pid_d","id":54,"type":"float","access":"rw"}]},{"name":"calib","type":"object","members":[{"name":"command","id":55,"type":"uint32","access":"rw"},{"name":"state","id":56,"type":"uint32","access":"r"},{"name":"progress","id":57,"type":"float","access":"r"},{"name":"flash_status","id":58,"type":"uint32","access":"r"}]}]"#;
+pub const BAREFOC_4AXIS_KINEMATICS_JSON: &str = r#"[{"name":"vbus_voltage","id":1,"type":"float","access":"r"},{"name":"coupling_mask","id":2,"type":"uint8","access":"rw"},{"name":"axis0","type":"object","members":[{"name":"target","id":3,"type":"float","access":"rw"},{"name":"current","id":4,"type":"float","access":"r"},{"name":"shaft_angle","id":5,"type":"float","access":"r"},{"name":"shaft_velocity","id":6,"type":"float","access":"r"},{"name":"sensor_channel","id":7,"type":"uint32","access":"rw"}]},{"name":"axis1","type":"object","members":[{"name":"target","id":8,"type":"float","access":"rw"},{"name":"current","id":9,"type":"float","access":"r"},{"name":"shaft_angle","id":10,"type":"float","access":"r"},{"name":"shaft_velocity","id":11,"type":"float","access":"r"},{"name":"sensor_channel","id":12,"type":"uint32","access":"rw"}]},{"name":"axis2","type":"object","members":[{"name":"target","id":13,"type":"float","access":"rw"},{"name":"current","id":14,"type":"float","access":"r"},{"name":"shaft_angle","id":15,"type":"float","access":"r"},{"name":"shaft_velocity","id":16,"type":"float","access":"r"},{"name":"sensor_channel","id":17,"type":"uint32","access":"rw"}]},{"name":"axis3","type":"object","members":[{"name":"target","id":18,"type":"float","access":"rw"},{"name":"current","id":19,"type":"float","access":"r"},{"name":"shaft_angle","id":20,"type":"float","access":"r"},{"name":"shaft_velocity","id":21,"type":"float","access":"r"},{"name":"sensor_channel","id":22,"type":"uint32","access":"rw"}]},{"name":"joint0","type":"object","members":[{"name":"target_pos","id":23,"type":"float","access":"rw"},{"name":"present_pos","id":24,"type":"float","access":"r"},{"name":"present_vel","id":25,"type":"float","access":"r"},{"name":"gear_ratio","id":26,"type":"float","access":"rw"},{"name":"backlash","id":27,"type":"float","access":"rw"},{"name":"pid_p","id":28,"type":"float","access":"rw"},{"name":"pid_i","id":29,"type":"float","access":"rw"},{"name":"pid_d","id":30,"type":"float","access":"rw"}]},{"name":"joint1","type":"object","members":[{"name":"target_pos","id":31,"type":"float","access":"rw"},{"name":"present_pos","id":32,"type":"float","access":"r"},{"name":"present_vel","id":33,"type":"float","access":"r"},{"name":"gear_ratio","id":34,"type":"float","access":"rw"},{"name":"backlash","id":35,"type":"float","access":"rw"},{"name":"pid_p","id":36,"type":"float","access":"rw"},{"name":"pid_i","id":37,"type":"float","access":"rw"},{"name":"pid_d","id":38,"type":"float","access":"rw"}]},{"name":"joint2","type":"object","members":[{"name":"target_pos","id":39,"type":"float","access":"rw"},{"name":"present_pos","id":40,"type":"float","access":"r"},{"name":"present_vel","id":41,"type":"float","access":"r"},{"name":"gear_ratio","id":42,"type":"float","access":"rw"},{"name":"backlash","id":43,"type":"float","access":"rw"},{"name":"pid_p","id":44,"type":"float","access":"rw"},{"name":"pid_i","id":45,"type":"float","access":"rw"},{"name":"pid_d","id":46,"type":"float","access":"rw"}]},{"name":"joint3","type":"object","members":[{"name":"target_pos","id":47,"type":"float","access":"rw"},{"name":"present_pos","id":48,"type":"float","access":"r"},{"name":"present_vel","id":49,"type":"float","access":"r"},{"name":"gear_ratio","id":50,"type":"float","access":"rw"},{"name":"backlash","id":51,"type":"float","access":"rw"},{"name":"pid_p","id":52,"type":"float","access":"rw"},{"name":"pid_i","id":53,"type":"float","access":"rw"},{"name":"pid_d","id":54,"type":"float","access":"rw"}]},{"name":"calib","type":"object","members":[{"name":"command","id":55,"type":"uint32","access":"rw"},{"name":"state","id":56,"type":"uint32","access":"r"},{"name":"progress","id":57,"type":"float","access":"r"},{"name":"flash_status","id":58,"type":"uint32","access":"r"}]}]"#;
 
 /// Returns an `Endpoint0Handler` initialized with `BAREFOC_4AXIS_KINEMATICS_JSON`.
 pub fn create_4axis_kinematics_schema() -> Endpoint0Handler {
@@ -120,14 +120,14 @@ pub struct CalibState {
 
 /// Multi-axis actuator assembly state for Fibre RPC server.
 ///
-/// Encapsulates DC bus voltage, mechanism topology mode, 4 motor axes,
+/// Encapsulates DC bus voltage, the 1-DOF/2-DOF coupling bitmask, 4 motor axes,
 /// 4 kinematic joints, and on-device auto-calibration telemetry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ActuatorAssembly {
     /// Measured DC bus voltage in Volts.
     pub vbus_voltage: f32,
-    /// Active mechanism topology preset ID (e.g. 0=Four1Dof, 1=Two2Dof, etc.).
-    pub topology_mode: u32,
+    /// Active 2-DOF coupling bitmask (`0x01`, `0x02`, `0x04`).
+    pub coupling_mask: u8,
     /// 4 motor axis states.
     pub axes: [AxisState; 4],
     /// 4 kinematic joint states.
@@ -140,7 +140,7 @@ impl Default for ActuatorAssembly {
     fn default() -> Self {
         Self {
             vbus_voltage: 0.0,
-            topology_mode: 0,
+            coupling_mask: 0x00,
             axes: [
                 AxisState { sensor_channel: 0, ..AxisState::default() },
                 AxisState { sensor_channel: 1, ..AxisState::default() },
@@ -170,7 +170,13 @@ pub fn make_4axis_assembly_endpoints() -> [Endpoint<ActuatorAssembly>; 58] {
     [
         // 1..2: Global system
         Endpoint::readonly_f32(1, |a| a.vbus_voltage),
-        Endpoint::readwrite_u32(2, |a| a.topology_mode, |a, v| a.topology_mode = v),
+        Endpoint::readwrite_u32(2, |a| a.coupling_mask as u32, |a, v| {
+            let mut mask = (v as u8) & 0x07;
+            if mask & 0x04 != 0 && mask & 0x03 != 0 {
+                mask &= !0x04;
+            }
+            a.coupling_mask = mask;
+        }),
 
         // 3..7: Axis 0
         Endpoint::readwrite_f32(3, |a| a.axes[0].target, |a, v| a.axes[0].target = v),
@@ -377,7 +383,7 @@ mod tests {
 
         let mut assembly = ActuatorAssembly::new();
         assembly.vbus_voltage = 28.5;
-        assembly.topology_mode = 2;
+        assembly.coupling_mask = 0x02;
         assembly.axes[0].target = 10.0;
         assembly.axes[0].current = 1.5;
         assembly.axes[0].shaft_angle = 3.14159;
@@ -415,7 +421,7 @@ mod tests {
         let vbus = f32::from_le_bytes([resp[2], resp[3], resp[4], resp[5]]);
         assert!((vbus - 28.5).abs() < 1e-5);
 
-        // 2. Write topology_mode (ep 2) to 3
+        // 2. Write coupling_mask (ep 2) to 3
         let mut req_mode = [0u8; 12];
         req_mode[0..2].copy_from_slice(&11u16.to_le_bytes());
         req_mode[2..4].copy_from_slice(&(2u16 | 0x8000).to_le_bytes());
@@ -425,7 +431,7 @@ mod tests {
 
         let len = server.process_packet(&req_mode, &mut resp, &mut assembly).unwrap().unwrap();
         assert_eq!(len, 6);
-        assert_eq!(assembly.topology_mode, 3);
+        assert_eq!(assembly.coupling_mask, 0x03);
         assert_eq!(u32::from_le_bytes([resp[2], resp[3], resp[4], resp[5]]), 3);
 
         // 3. Write axis0.target (ep 3)
@@ -535,5 +541,18 @@ mod tests {
             resp_payload[5],
         ]);
         assert!((returned_val - 1.5708).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_coupling_mask_endpoint_clamps_conflicting_bits() {
+        let endpoints = make_4axis_assembly_endpoints();
+        let mut assembly = ActuatorAssembly::new();
+
+        endpoints[1].write(&mut assembly, &0x03u32.to_le_bytes()).unwrap();
+        assert_eq!(assembly.coupling_mask, 0x03);
+
+        // Bit 2 conflicts with bit 0 and is cleared.
+        endpoints[1].write(&mut assembly, &0x05u32.to_le_bytes()).unwrap();
+        assert_eq!(assembly.coupling_mask, 0x01);
     }
 }

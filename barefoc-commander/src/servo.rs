@@ -32,7 +32,7 @@
 //! floating-point channels report `NAN`.
 
 use barefoc_core::control_table::{
-    ControlTable, OperatingMode, TopologyPreset, REG_NODE_ID, REG_POS_P_GAIN, REG_VEL_P_GAIN,
+    ControlTable, OperatingMode, REG_NODE_ID, REG_POS_P_GAIN, REG_VEL_P_GAIN,
 };
 use barefoc_core::traits::bootloader::BootloaderHandoff;
 use barefoc_core::traits::storage::ConfigStorage;
@@ -594,22 +594,12 @@ impl<'a, S: ConfigStorage, B: BootloaderHandoff> SmartServoCommander<'a, S, B> {
             }
         }
 
-        // Kinematics commands: K M <preset> or K T <joint> <val>
+        // Kinematics commands: K T <joint> <val>
         if trimmed.starts_with('K') || trimmed.starts_with('k') {
             let rest = trimmed[1..].trim_start();
             let mut parts = rest.split_whitespace();
             if let Some(subcmd) = parts.next() {
-                if subcmd.eq_ignore_ascii_case("M") {
-                    if let Some(preset_str) = parts.next() {
-                        if let Ok(p) = preset_str.parse::<u8>() {
-                            if let Ok(preset) = TopologyPreset::try_from(p) {
-                                self.table.set_topology_preset(preset);
-                                return "TOPOLOGY SET\n";
-                            }
-                        }
-                    }
-                    return "ERROR: INVALID TOPOLOGY\n";
-                } else if subcmd.eq_ignore_ascii_case("T") {
+                if subcmd.eq_ignore_ascii_case("T") {
                     if let (Some(_joint_str), Some(val_str)) = (parts.next(), parts.next()) {
                         if let Ok(v) = crate::parse_f32(val_str) {
                             self.table.set_goal_position(v);
@@ -753,9 +743,9 @@ mod tests {
         let mut boot = MockBootloader { entered: false };
         let mut cmd = SmartServoCommander::new(&mut table, Some(&mut storage), Some(&mut boot));
 
+        // "K M 1" is no longer recognized; the kinematics parser owns `KX`/`KS`.
         let resp1 = cmd.parse_line("K M 1");
-        assert_eq!(resp1, "TOPOLOGY SET\n");
-        assert_eq!(cmd.table.topology_preset(), TopologyPreset::Differential2x2Dof);
+        assert_eq!(resp1, "ERROR: UNKNOWN COMMAND\n");
 
         let resp2 = cmd.parse_line("P 35.5");
         assert_eq!(resp2, "P GAIN SET\n");

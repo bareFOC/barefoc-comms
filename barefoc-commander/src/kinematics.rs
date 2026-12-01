@@ -1,11 +1,10 @@
 //! # Kinematics command parser and 4-axis assembly commander
 //!
 //! Provides ASCII console tuning, telemetry streaming, and configuration for multi-axis
-//! robotic kinematics, non-linear transmissions, and topology routing.
+//! robotic kinematics, non-linear transmissions, and 1-DOF/2-DOF coupling.
 //!
 //! ## Command Hierarchy (`'K'`)
 //!
-//! - `KM` : Topology mode (`KM 0`..`KM 3`, `KM` get)
 //! - `KS` : Sensor-to-motor channel mapping (`KS <mot>:<ch>`, `KS <mot>`, `KS`)
 //! - `KX` : 2-DOF coupling bitmask (`KX <mask>`, `KX`)
 //! - `KT` : Joint target position (`KT <j> <rad>`, `KT <j>`, `KT`)
@@ -34,6 +33,7 @@ use crate::commander::VerboseMode;
 pub const CMD_KINEMATICS: char = 'K';
 
 // Subcommands under 'K'
+/// Alphabet entry retained for the removed `KM` subcommand (now rejected as unknown).
 pub const SCMD_KIN_TOPOLOGY: char = 'M';
 pub const SCMD_KIN_SENSOR_MAP: char = 'S';
 pub const SCMD_KIN_COUPLING_MASK: char = 'X';
@@ -57,6 +57,19 @@ pub const SCMD_KIN_PID_DOWNSAMPLE: char = 'N';
 pub const SCMD_KIN_CALIBRATION: char = 'C';
 pub const SCMD_KIN_FLASH_STATUS: char = 'F';
 
+/// Clamp a host-supplied 2-DOF coupling bitmask to the valid combinations.
+///
+/// Only bits `0x01` (motors 0/1), `0x02` (motors 2/3) and `0x04` (motors 1/2)
+/// are meaningful. `0x04` claims both motor 1 and motor 2, so it conflicts with
+/// `0x01` and `0x02` and is cleared when either of them is set.
+pub const fn clamp_coupling_mask(mask: u8) -> u8 {
+    let mut mask = mask & 0x07;
+    if mask & 0x04 != 0 && mask & 0x03 != 0 {
+        mask &= !0x04;
+    }
+    mask
+}
+
 /// Errors returned when parsing kinematics ASCII commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KinematicsCommandError {
@@ -75,8 +88,6 @@ pub enum KinematicsCommandError {
 /// Robotic kinematics configuration and state representation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KinematicsConfig {
-    /// Topology preset mode (0 = 4x 1-DOF, 1 = 2x 2-DOF, 2 = 1x 1-DOF + 1x 2-DOF, 3 = 2x 1-DOF + 1x 2-DOF, 255 = Custom).
-    pub topology_mode: u8,
     /// Sensor channel routing for motors 0..3.
     pub sensor_map: [u8; 4],
     /// 2-DOF differential coupling bitmask.
@@ -120,7 +131,6 @@ pub struct KinematicsConfig {
 impl Default for KinematicsConfig {
     fn default() -> Self {
         Self {
-            topology_mode: 0,
             sensor_map: [0, 1, 2, 3],
             coupling_mask: 0,
             joint_targets: [0.0; 4],
@@ -189,8 +199,8 @@ impl KinematicsCommander {
         if trimmed.starts_with('K') || trimmed.starts_with('k') {
             let after_k = trimmed[1..].trim_start();
             if after_k.is_empty() {
-                // Bare "K" query: return topology mode or 0.0
-                return Ok(config.topology_mode as f32);
+                // Bare "K" query has no payload; coupling mask is queried with "KX".
+                return Ok(0.0);
             }
             trimmed = after_k;
             // If after_k also starts with 'K' and has another char (e.g. "K KT" -> "KT"), strip redundant 'K'
@@ -210,25 +220,6 @@ impl KinematicsCommander {
         let rest = chars.as_str();
 
         match sub {
-            SCMD_KIN_TOPOLOGY => {
-                // KM <mode> or KM
-                let payload = rest.trim();
-                if payload.is_empty() {
-                    Ok(config.topology_mode as f32)
-                } else {
-                    let mode = if payload.starts_with("0x") || payload.starts_with("0X") {
-                        u8::from_str_radix(&payload[2..], 16)
-                            .map_err(|_| KinematicsCommandError::InvalidValue)?
-                    } else {
-                        payload
-                            .parse::<u8>()
-                            .map_err(|_| KinematicsCommandError::InvalidValue)?
-                    };
-                    config.topology_mode = mode;
-                    Ok(config.topology_mode as f32)
-                }
-            }
-
             SCMD_KIN_SENSOR_MAP => {
                 // KS <m>:<ch> or KS <m> <ch> or KS <m> or KS
                 let payload = rest.trim();
@@ -287,7 +278,7 @@ impl KinematicsCommander {
                             .parse::<u8>()
                             .map_err(|_| KinematicsCommandError::InvalidValue)?
                     };
-                    config.coupling_mask = mask;
+                    config.coupling_mask = clamp_coupling_mask(mask);
                     Ok(config.coupling_mask as f32)
                 }
             }
@@ -631,7 +622,7 @@ impl KinematicsCommander {
 /// - `'B'` : Motor B control and configuration
 /// - `'C'` : Motor C control and configuration
 /// - `'D'` : Motor D control and configuration
-/// - `'K'` : Robotics kinematics, transmissions, and topology routing
+/// - `'K'` : Robotics kinematics, transmissions, and 1-DOF/2-DOF coupling
 #[cfg(feature = "barefoc")]
 pub struct Commander4Axis<C: barefoc_core::common::time::Clock = barefoc_core::motor::base::NullClock> {
     /// Underlying generic commander for scans, verbose configuration, and custom callbacks.
@@ -824,18 +815,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_topology_and_sensor_mapping() {
+    fn test_sensor_mapping_and_coupling_mask() {
         let mut config = KinematicsConfig::new();
 
-        // Topology: KM 2
-        KinematicsCommander::handle(&mut config, "KM 2").unwrap();
-        assert_eq!(config.topology_mode, 2);
-        let res = KinematicsCommander::handle(&mut config, "KM").unwrap();
-        assert_eq!(res, 2.0);
-
-        // Hex topology: KM 0x01
-        KinematicsCommander::handle(&mut config, "KM 0x01").unwrap();
-        assert_eq!(config.topology_mode, 1);
+        // KM is no longer a subcommand: it must be rejected as unknown.
+        assert_eq!(
+            KinematicsCommander::handle(&mut config, "KM 2"),
+            Err(KinematicsCommandError::UnknownSubcommand('M'))
+        );
 
         // Sensor mapping: KS 0:3
         KinematicsCommander::handle(&mut config, "KS 0:3").unwrap();
@@ -849,10 +836,20 @@ mod tests {
         assert_eq!(KinematicsCommander::handle(&mut config, "KS 0").unwrap(), 3.0);
         assert_eq!(KinematicsCommander::handle(&mut config, "KS 1").unwrap(), 2.0);
 
-        // Coupling mask: KX 0x05
+        // Coupling mask: KX 3 (two 2-DOF pairs)
+        KinematicsCommander::handle(&mut config, "KX 3").unwrap();
+        assert_eq!(config.coupling_mask, 0x03);
+        assert_eq!(KinematicsCommander::handle(&mut config, "KX").unwrap(), 3.0);
+
+        // Clamp: 0x05 has bit 2 (motors 1/2) together with bit 0 (motors 0/1),
+        // so bit 2 is cleared, leaving 0x01.
         KinematicsCommander::handle(&mut config, "KX 0x05").unwrap();
-        assert_eq!(config.coupling_mask, 5);
-        assert_eq!(KinematicsCommander::handle(&mut config, "KX").unwrap(), 5.0);
+        assert_eq!(config.coupling_mask, 0x01);
+        assert_eq!(KinematicsCommander::handle(&mut config, "KX").unwrap(), 1.0);
+
+        // Bits outside 0x07 are discarded.
+        KinematicsCommander::handle(&mut config, "KX 0xF2").unwrap();
+        assert_eq!(config.coupling_mask, 0x02);
     }
 
     #[test]

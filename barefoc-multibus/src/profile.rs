@@ -20,8 +20,18 @@ pub const REG_CALIB_CMD: u16 = RegisterId::CalibCommand.aligned_offset();
 /// Universal register offset for SaveConfig command trigger (non-overlapping, 4-byte aligned).
 pub const REG_SAVE_CONFIG: u16 = RegisterId::ALIGNED_SPAN;
 
-/// Universal register offset for TopologyMode selection (non-overlapping, 4-byte aligned).
-pub const REG_TOPOLOGY_MODE: u16 = RegisterId::ALIGNED_SPAN + 4;
+/// Logical control-table address of the 1-DOF/2-DOF coupling bitmask (`0xE3`).
+///
+/// Upstream: `barefoc-registers/src/lib.rs` (`REG_COUPLING_MASK`). Control-table
+/// clients address the bitmask here; the generic MultiBus profile below uses
+/// byte offsets instead (see [`REG_COUPLING_MASK_OFFSET`]).
+pub const REG_COUPLING_MASK: u16 = 0xE3;
+
+/// Byte offset of the coupling bitmask in the generic MultiBus register profile.
+///
+/// The profile places extension registers after [`RegisterId::ALIGNED_SPAN`]; this
+/// slot was previously used by `REG_TOPOLOGY_MODE`.
+pub const REG_COUPLING_MASK_OFFSET: u16 = RegisterId::ALIGNED_SPAN + 4;
 
 /// Universal register offset for 4-channel SensorMap `[u8; 4]` (non-overlapping, 4-byte aligned).
 pub const REG_SENSOR_MAP: u16 = RegisterId::ALIGNED_SPAN + 8;
@@ -215,12 +225,32 @@ pub fn multi_motor_save_config_hook<const N: usize, B: RegisterBridge>(
     HookResult::Applied
 }
 
-/// Write hook for `REG_TOPOLOGY_MODE` (0x78) in multi-motor profiles.
-pub fn topology_mode_hook<const N: usize, B: RegisterBridge>(
+/// Clamp a host-supplied coupling bitmask to the valid 1-DOF/2-DOF combinations.
+///
+/// Bits `0x01` (motors 0/1), `0x02` (motors 2/3) and `0x04` (motors 1/2) are the
+/// only supported 2-DOF pairs. `0x04` conflicts with `0x01` and `0x02` because
+/// those already claim motors 1 and 2, so it is cleared when either is set.
+pub const fn clamp_coupling_mask(mask: u8) -> u8 {
+    let mut mask = mask & 0x07;
+    if mask & 0x04 != 0 && mask & 0x03 != 0 {
+        mask &= !0x04;
+    }
+    mask
+}
+
+/// Write hook for `REG_COUPLING_MASK_OFFSET` in multi-motor profiles.
+///
+/// Values containing unsupported bits or the conflicting `0x04` combination are
+/// rejected by self-clearing the register; valid masks are stored as written.
+pub fn coupling_mask_hook<const N: usize, B: RegisterBridge>(
     _ctx: &mut MultiMotorState<N, B>,
     _offset: u16,
-    _bytes: &[u8],
+    bytes: &[u8],
 ) -> HookResult {
+    let mask = bytes.first().copied().unwrap_or(0);
+    if clamp_coupling_mask(mask) != mask {
+        return HookResult::SelfClear;
+    }
     HookResult::Applied
 }
 
@@ -241,12 +271,15 @@ pub fn register_save_config_hook<CTX, const CAP: usize, const MAX: usize>(
     map.set_write_hook(REG_SAVE_CONFIG, hook)
 }
 
-/// Register a custom topology mode hook on `REG_TOPOLOGY_MODE`.
-pub fn register_topology_mode_hook<CTX, const CAP: usize, const MAX: usize>(
+/// Register a custom coupling-mask hook on [`REG_COUPLING_MASK_OFFSET`].
+///
+/// Applications override the default [`coupling_mask_hook`] to forward validated
+/// masks to `ActuatorAssembly::set_coupling_mask`.
+pub fn register_coupling_mask_hook<CTX, const CAP: usize, const MAX: usize>(
     map: &mut RegMap<CTX, CAP, MAX>,
     hook: crate::table::WriteHookFn<CTX>,
 ) -> Result<(), crate::table::Error> {
-    map.set_write_hook(REG_TOPOLOGY_MODE, hook)
+    map.set_write_hook(REG_COUPLING_MASK_OFFSET, hook)
 }
 
 /// Register a custom sensor map hook on `REG_SENSOR_MAP`.
@@ -296,9 +329,9 @@ pub fn multi_motor_profile<const N: usize, B: RegisterBridge>(
     let save_hook: crate::table::WriteHookFn<MultiMotorState<N, B>> = multi_motor_save_config_hook::<N, B>;
     map.add_register(RegEntry::rw_hooked(REG_SAVE_CONFIG, 1, save_hook))
         .expect("multi_motor_profile REG_SAVE_CONFIG registration failed");
-    let topo_hook: crate::table::WriteHookFn<MultiMotorState<N, B>> = topology_mode_hook::<N, B>;
-    map.add_register(RegEntry::rw_hooked(REG_TOPOLOGY_MODE, 1, topo_hook))
-        .expect("multi_motor_profile REG_TOPOLOGY_MODE registration failed");
+    let cmask_hook: crate::table::WriteHookFn<MultiMotorState<N, B>> = coupling_mask_hook::<N, B>;
+    map.add_register(RegEntry::rw_hooked(REG_COUPLING_MASK_OFFSET, 1, cmask_hook))
+        .expect("multi_motor_profile REG_COUPLING_MASK registration failed");
     let smap_hook: crate::table::WriteHookFn<MultiMotorState<N, B>> = sensor_map_hook::<N, B>;
     map.add_register(RegEntry::rw_hooked(REG_SENSOR_MAP, 4, smap_hook))
         .expect("multi_motor_profile REG_SENSOR_MAP registration failed");
@@ -746,7 +779,7 @@ mod tests {
     }
 
     #[test]
-    fn test_save_config_and_topology_mode_registers() {
+    fn test_save_config_and_coupling_mask_registers() {
         let clock = NullClock;
         let motor0 = MotorConfig::new(&clock);
         let motor1 = MotorConfig::new(&clock);
@@ -763,11 +796,25 @@ mod tests {
         client.read_register(DEV, REG_SAVE_CONFIG, 1, &mut save_val).unwrap();
         assert_eq!(save_val[0], 0x55);
 
-        // Write 0x02 (Topology Mode) to REG_TOPOLOGY_MODE
-        client.write_register(DEV, REG_TOPOLOGY_MODE, &[0x02]).unwrap();
-        let mut topo_val = [0u8; 1];
-        client.read_register(DEV, REG_TOPOLOGY_MODE, 1, &mut topo_val).unwrap();
-        assert_eq!(topo_val[0], 0x02);
+        // Write a valid two-pair coupling mask (0x03).
+        client.write_register(DEV, REG_COUPLING_MASK_OFFSET, &[0x03]).unwrap();
+        let mut mask_val = [0u8; 1];
+        client.read_register(DEV, REG_COUPLING_MASK_OFFSET, 1, &mut mask_val).unwrap();
+        assert_eq!(mask_val[0], 0x03);
+
+        // Conflicting 0x05 (bit 2 with bit 0) is rejected and self-clears.
+        client.write_register(DEV, REG_COUPLING_MASK_OFFSET, &[0x05]).unwrap();
+        client.read_register(DEV, REG_COUPLING_MASK_OFFSET, 1, &mut mask_val).unwrap();
+        assert_eq!(mask_val[0], 0x00);
+
+        // Reserved high bits are rejected too.
+        client.write_register(DEV, REG_COUPLING_MASK_OFFSET, &[0xF2]).unwrap();
+        client.read_register(DEV, REG_COUPLING_MASK_OFFSET, 1, &mut mask_val).unwrap();
+        assert_eq!(mask_val[0], 0x00);
+
+        assert_eq!(REG_COUPLING_MASK, 0xE3);
+        assert_eq!(clamp_coupling_mask(0x05), 0x01);
+        assert_eq!(clamp_coupling_mask(0x07), 0x03);
     }
 
     #[test]

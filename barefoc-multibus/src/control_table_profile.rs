@@ -170,7 +170,6 @@ pub fn control_table_profile<S: ConfigStorage, B: BootloaderHandoff>(
     let _ = map.add_register(RegEntry::rw(REG_NODE_ID as u16, 1));
     let _ = map.add_register(RegEntry::rw(REG_OPERATING_MODE as u16, 1));
     let _ = map.add_register(RegEntry::rw(REG_SECONDARY_ID as u16, 1));
-    let _ = map.add_register(RegEntry::rw(REG_TOPOLOGY_PRESET as u16, 1));
     let _ = map.add_register(RegEntry::rw(REG_COUPLING_MASK as u16, 1));
 
     let _ = map.add_register(RegEntry::rw(REG_HOMING_OFFSET as u16, 4));
@@ -328,7 +327,6 @@ pub fn sync_all_to_map<S, B>(map: &mut RegMap<ControlTableContext<S, B>, CONTROL
     let _ = map.set(REG_NODE_ID as u16, &[t.node_id()]);
     let _ = map.set(REG_OPERATING_MODE as u16, &[t.read_u8(REG_OPERATING_MODE)]);
     let _ = map.set(REG_SECONDARY_ID as u16, &[t.read_u8(REG_SECONDARY_ID)]);
-    let _ = map.set(REG_TOPOLOGY_PRESET as u16, &[t.read_u8(REG_TOPOLOGY_PRESET)]);
     let _ = map.set(REG_COUPLING_MASK as u16, &[t.coupling_mask()]);
 
     let _ = map.set(REG_HOMING_OFFSET as u16, &t.read_f32(REG_HOMING_OFFSET).to_le_bytes());

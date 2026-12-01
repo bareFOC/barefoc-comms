@@ -1,8 +1,8 @@
 //! Fibre RPC schema and endpoints for Dynamixel-grade Smart Servo Control Table.
 
 use barefoc_core::control_table::{
-    ControlTable, OperatingMode, TopologyPreset, REG_ACCELERATION_LIMIT, REG_POS_P_GAIN,
-    REG_VELOCITY_LIMIT, REG_VEL_P_GAIN,
+    ControlTable, OperatingMode, REG_ACCELERATION_LIMIT, REG_POS_P_GAIN, REG_VELOCITY_LIMIT,
+    REG_VEL_P_GAIN,
 };
 use barefoc_core::traits::bootloader::BootloaderHandoff;
 use barefoc_core::traits::storage::ConfigStorage;
@@ -11,7 +11,7 @@ use crate::schema::Endpoint0Handler;
 use crate::server::Endpoint;
 
 /// Minified JSON schema manifest for smart servo Fibre endpoints and RPC methods.
-pub const BAREFOC_SMART_SERVO_JSON: &str = r#"[{"name":"servo","type":"object","members":[{"name":"assembly","type":"object","members":[{"name":"config","type":"object","members":[{"name":"topology_preset","id":1,"type":"uint32","access":"rw"}]}]},{"name":"axis0","type":"object","members":[{"name":"controller","type":"object","members":[{"name":"config","type":"object","members":[{"name":"control_mode","id":2,"type":"uint32","access":"rw"},{"name":"pos_gain","id":3,"type":"float","access":"rw"},{"name":"vel_gain","id":4,"type":"float","access":"rw"}]}]},{"name":"trap_traj","type":"object","members":[{"name":"config","type":"object","members":[{"name":"vel_limit","id":5,"type":"float","access":"rw"},{"name":"accel_limit","id":6,"type":"float","access":"rw"}]}]}]},{"name":"save_configuration","id":7,"type":"function","inputs":[],"outputs":[{"name":"status","type":"uint32"}]},{"name":"erase_configuration","id":8,"type":"function","inputs":[],"outputs":[{"name":"status","type":"uint32"}]},{"name":"reboot_bootloader","id":9,"type":"function","inputs":[],"outputs":[]}]}]"#;
+pub const BAREFOC_SMART_SERVO_JSON: &str = r#"[{"name":"servo","type":"object","members":[{"name":"assembly","type":"object","members":[{"name":"config","type":"object","members":[{"name":"coupling_mask","id":1,"type":"uint8","access":"rw"}]}]},{"name":"axis0","type":"object","members":[{"name":"controller","type":"object","members":[{"name":"config","type":"object","members":[{"name":"control_mode","id":2,"type":"uint32","access":"rw"},{"name":"pos_gain","id":3,"type":"float","access":"rw"},{"name":"vel_gain","id":4,"type":"float","access":"rw"}]}]},{"name":"trap_traj","type":"object","members":[{"name":"config","type":"object","members":[{"name":"vel_limit","id":5,"type":"float","access":"rw"},{"name":"accel_limit","id":6,"type":"float","access":"rw"}]}]}]},{"name":"save_configuration","id":7,"type":"function","inputs":[],"outputs":[{"name":"status","type":"uint32"}]},{"name":"erase_configuration","id":8,"type":"function","inputs":[],"outputs":[{"name":"status","type":"uint32"}]},{"name":"reboot_bootloader","id":9,"type":"function","inputs":[],"outputs":[]}]}]"#;
 
 /// Returns an `Endpoint0Handler` initialized with `BAREFOC_SMART_SERVO_JSON`.
 pub fn create_smart_servo_schema() -> Endpoint0Handler {
@@ -41,14 +41,17 @@ impl<S, B> SmartServoFibreContext<S, B> {
 pub fn create_smart_servo_endpoints<S: ConfigStorage, B: BootloaderHandoff>(
 ) -> [Endpoint<SmartServoFibreContext<S, B>>; 9] {
     [
-        // ID 1: servo.assembly.config.topology_preset
+        // ID 1: servo.assembly.config.coupling_mask (0xE3)
         Endpoint::readwrite_u32(
             1,
-            |ctx| ctx.table.topology_preset() as u32,
+            |ctx| ctx.table.coupling_mask() as u32,
             |ctx, val| {
-                if let Ok(preset) = TopologyPreset::try_from(val as u8) {
-                    ctx.table.set_topology_preset(preset);
+                let mut mask = (val as u8) & 0x07;
+                // Bit 2 (motors 1/2) conflicts with bit 0/1, which claim motor 1/2.
+                if mask & 0x04 != 0 && mask & 0x03 != 0 {
+                    mask &= !0x04;
                 }
+                ctx.table.set_coupling_mask(mask);
             },
         ),
         // ID 2: servo.axis0.controller.config.control_mode
@@ -214,5 +217,22 @@ mod tests {
         let len = endpoints[6].read(&ctx, &mut status_out);
         assert_eq!(len, 4);
         assert_eq!(u32::from_le_bytes(status_out), 0);
+    }
+
+    #[test]
+    fn test_coupling_mask_endpoint() {
+        let table = ControlTable::new();
+        let mut ctx = SmartServoFibreContext::new(table, None::<MockStorage>, None::<MockBootloader>);
+        let endpoints = create_smart_servo_endpoints();
+
+        endpoints[0].write(&mut ctx, &3u32.to_le_bytes()).unwrap();
+        assert_eq!(ctx.table.coupling_mask(), 0x03);
+        let mut out = [0u8; 4];
+        endpoints[0].read(&ctx, &mut out);
+        assert_eq!(u32::from_le_bytes(out), 3);
+
+        // 0x05 conflicts (bit 2 with bit 0); bit 2 is cleared to 0x01.
+        endpoints[0].write(&mut ctx, &0x05u32.to_le_bytes()).unwrap();
+        assert_eq!(ctx.table.coupling_mask(), 0x01);
     }
 }
