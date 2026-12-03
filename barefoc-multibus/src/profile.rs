@@ -75,7 +75,7 @@ pub fn save_config_hook<B: RegisterBridge>(
 /// Panics if any register fails registration.
 pub fn simplefoc_profile<B: RegisterBridge>(
     bridge: B,
-) -> RegMap<B, 768, 176> {
+) -> RegMap<B, 896, 192> {
     let mut map = RegMap::new(bridge);
     for id in RegisterId::ALL {
         if id == RegisterId::Position {
@@ -309,7 +309,7 @@ pub fn register_sensor_map_hook<CTX, const CAP: usize, const MAX: usize>(
 /// Panics if any register fails registration (zero silent drops).
 pub fn multi_motor_profile<const N: usize, B: RegisterBridge>(
     motors: [B; N],
-) -> RegMap<MultiMotorState<N, B>, 768, 176> {
+) -> RegMap<MultiMotorState<N, B>, 896, 192> {
     let mut map = RegMap::new(MultiMotorState::new(motors));
     for id in RegisterId::ALL {
         if id == RegisterId::Position {
@@ -367,7 +367,7 @@ pub fn sync_rw_from_bridge<B: RegisterBridge, const CAP: usize, const MAX: usize
         let offset = id.aligned_offset();
         let width = id.expected_size();
         if let Ok(val) = map.handler().read_reg(id) {
-            let mut buf = [0u8; 12];
+            let mut buf = [0u8; 16];
             if let Ok(n) = val.to_bytes(&mut buf) {
                 let _ = map.set(offset, &buf[..width.min(n)]);
             }
@@ -404,7 +404,7 @@ pub fn sync_rw_from_bridge_multi<
             map.handler().motors[0].read_reg(id)
         };
         if let Ok(val) = res {
-            let mut buf = [0u8; 12];
+            let mut buf = [0u8; 16];
             if let Ok(n) = val.to_bytes(&mut buf) {
                 let _ = map.set(offset, &buf[..width.min(n)]);
             }
@@ -422,7 +422,7 @@ pub fn refresh_telemetry<B: RegisterBridge, const CAP: usize, const MAX: usize>(
             let offset = id.aligned_offset();
             let width = id.expected_size();
             if let Ok(val) = map.handler().read_reg(id) {
-                let mut buf = [0u8; 12];
+                let mut buf = [0u8; 16];
                 if let Ok(n) = val.to_bytes(&mut buf) {
                     let _ = map.set(offset, &buf[..width.min(n)]);
                 }
@@ -455,7 +455,7 @@ pub fn refresh_telemetry_multi<const N: usize, B: RegisterBridge, const CAP: usi
                 map.handler().motors[0].read_reg(id)
             };
             if let Ok(val) = res {
-                let mut buf = [0u8; 12];
+                let mut buf = [0u8; 16];
                 if let Ok(n) = val.to_bytes(&mut buf) {
                     let _ = map.set(offset, &buf[..width.min(n)]);
                 }
