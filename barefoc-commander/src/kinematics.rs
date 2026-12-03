@@ -57,17 +57,34 @@ pub const SCMD_KIN_PID_DOWNSAMPLE: char = 'N';
 pub const SCMD_KIN_CALIBRATION: char = 'C';
 pub const SCMD_KIN_FLASH_STATUS: char = 'F';
 
-/// Clamp a host-supplied 2-DOF coupling bitmask to the valid combinations.
+/// Clamp a host-supplied 2-DOF coupling bitmask to non-overlapping pairs.
 ///
-/// Only bits `0x01` (motors 0/1), `0x02` (motors 2/3) and `0x04` (motors 1/2)
-/// are meaningful. `0x04` claims both motor 1 and motor 2, so it conflicts with
-/// `0x01` and `0x02` and is cleared when either of them is set.
+/// Supports all 6 unordered 4-motor pairs: `0x01` `(0,1)`, `0x02` `(2,3)`,
+/// `0x04` `(1,2)`, `0x08` `(0,2)`, `0x10` `(0,3)`, and `0x20` `(1,3)`.
 pub const fn clamp_coupling_mask(mask: u8) -> u8 {
-    let mut mask = mask & 0x07;
-    if mask & 0x04 != 0 && mask & 0x03 != 0 {
-        mask &= !0x04;
+    const PAIRS: [(u8, u8, u8); 6] = [
+        (0x01, 0, 1),
+        (0x02, 2, 3),
+        (0x04, 1, 2),
+        (0x08, 0, 2),
+        (0x10, 0, 3),
+        (0x20, 1, 3),
+    ];
+    let mut out = 0u8;
+    let mut used = 0u8;
+    let mut i = 0;
+    while i < PAIRS.len() {
+        let (bit, a, b) = PAIRS[i];
+        if (mask & bit) != 0 {
+            let pair_motors = (1u8 << a) | (1u8 << b);
+            if (used & pair_motors) == 0 {
+                out |= bit;
+                used |= pair_motors;
+            }
+        }
+        i += 1;
     }
-    mask
+    out
 }
 
 /// Errors returned when parsing kinematics ASCII commands.
@@ -818,8 +835,14 @@ mod tests {
         assert_eq!(config.coupling_mask, 0x01);
         assert_eq!(KinematicsCommander::handle(&mut config, "KX").unwrap(), 1.0);
 
-        // Bits outside 0x07 are discarded.
-        KinematicsCommander::handle(&mut config, "KX 0xF2").unwrap();
+        // Non-adjacent (0, 2) = 0x08 and simultaneous (0, 2) + (1, 3) = 0x28.
+        KinematicsCommander::handle(&mut config, "KX 0x08").unwrap();
+        assert_eq!(config.coupling_mask, 0x08);
+        KinematicsCommander::handle(&mut config, "KX 0x28").unwrap();
+        assert_eq!(config.coupling_mask, 0x28);
+
+        // Bits outside 0x3F are discarded, and overlapping pairs are clamped.
+        KinematicsCommander::handle(&mut config, "KX 0xC2").unwrap();
         assert_eq!(config.coupling_mask, 0x02);
     }
 

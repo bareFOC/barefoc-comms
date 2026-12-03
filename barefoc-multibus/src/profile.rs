@@ -220,17 +220,35 @@ pub fn multi_motor_save_config_hook<const N: usize, B: RegisterBridge>(
     HookResult::Applied
 }
 
-/// Clamp a host-supplied coupling bitmask to the valid 1-DOF/2-DOF combinations.
+/// Clamp a host-supplied coupling bitmask to non-overlapping 1-DOF/2-DOF combinations.
 ///
-/// Bits `0x01` (motors 0/1), `0x02` (motors 2/3) and `0x04` (motors 1/2) are the
-/// only supported 2-DOF pairs. `0x04` conflicts with `0x01` and `0x02` because
-/// those already claim motors 1 and 2, so it is cleared when either is set.
+/// Supports all 6 unordered 4-motor pairs: `0x01` `(0,1)`, `0x02` `(2,3)`,
+/// `0x04` `(1,2)`, `0x08` `(0,2)`, `0x10` `(0,3)`, and `0x20` `(1,3)`.
+/// Overlapping pairs are cleared in priority order; bits above `0x3F` are ignored.
 pub const fn clamp_coupling_mask(mask: u8) -> u8 {
-    let mut mask = mask & 0x07;
-    if mask & 0x04 != 0 && mask & 0x03 != 0 {
-        mask &= !0x04;
+    const PAIRS: [(u8, u8, u8); 6] = [
+        (0x01, 0, 1),
+        (0x02, 2, 3),
+        (0x04, 1, 2),
+        (0x08, 0, 2),
+        (0x10, 0, 3),
+        (0x20, 1, 3),
+    ];
+    let mut out = 0u8;
+    let mut used = 0u8;
+    let mut i = 0;
+    while i < PAIRS.len() {
+        let (bit, a, b) = PAIRS[i];
+        if (mask & bit) != 0 {
+            let pair_motors = (1u8 << a) | (1u8 << b);
+            if (used & pair_motors) == 0 {
+                out |= bit;
+                used |= pair_motors;
+            }
+        }
+        i += 1;
     }
-    mask
+    out
 }
 
 /// Write hook for `REG_COUPLING_MASK_OFFSET` in multi-motor profiles.
@@ -805,9 +823,20 @@ mod tests {
         client.read_register(DEV, REG_COUPLING_MASK_OFFSET, 1, &mut mask_val).unwrap();
         assert_eq!(mask_val[0], 0x00);
 
+        // Write a valid non-adjacent coupling mask: (0, 2) = 0x08 and (0, 2) + (1, 3) = 0x28.
+        client.write_register(DEV, REG_COUPLING_MASK_OFFSET, &[0x08]).unwrap();
+        client.read_register(DEV, REG_COUPLING_MASK_OFFSET, 1, &mut mask_val).unwrap();
+        assert_eq!(mask_val[0], 0x08);
+        client.write_register(DEV, REG_COUPLING_MASK_OFFSET, &[0x28]).unwrap();
+        client.read_register(DEV, REG_COUPLING_MASK_OFFSET, 1, &mut mask_val).unwrap();
+        assert_eq!(mask_val[0], 0x28);
+
         assert_eq!(REG_COUPLING_MASK, 0xE3);
         assert_eq!(clamp_coupling_mask(0x05), 0x01);
         assert_eq!(clamp_coupling_mask(0x07), 0x03);
+        assert_eq!(clamp_coupling_mask(0x08), 0x08);
+        assert_eq!(clamp_coupling_mask(0x28), 0x28);
+        assert_eq!(clamp_coupling_mask(0x09), 0x01);
     }
 
     #[test]

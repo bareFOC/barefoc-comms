@@ -171,11 +171,7 @@ pub fn make_4axis_assembly_endpoints() -> [Endpoint<ActuatorAssembly>; 58] {
         // 1..2: Global system
         Endpoint::readonly_f32(1, |a| a.vbus_voltage),
         Endpoint::readwrite_u32(2, |a| a.coupling_mask as u32, |a, v| {
-            let mut mask = (v as u8) & 0x07;
-            if mask & 0x04 != 0 && mask & 0x03 != 0 {
-                mask &= !0x04;
-            }
-            a.coupling_mask = mask;
+            a.coupling_mask = barefoc_core::control_table::clamp_coupling_mask(v as u8);
         }),
 
         // 3..7: Axis 0
@@ -554,5 +550,11 @@ mod tests {
         // Bit 2 conflicts with bit 0 and is cleared.
         endpoints[1].write(&mut assembly, &0x05u32.to_le_bytes()).unwrap();
         assert_eq!(assembly.coupling_mask, 0x01);
+
+        // Non-adjacent (0, 2) = 0x08 and (0, 2)+(1, 3) = 0x28 are preserved.
+        endpoints[1].write(&mut assembly, &0x08u32.to_le_bytes()).unwrap();
+        assert_eq!(assembly.coupling_mask, 0x08);
+        endpoints[1].write(&mut assembly, &0x28u32.to_le_bytes()).unwrap();
+        assert_eq!(assembly.coupling_mask, 0x28);
     }
 }
