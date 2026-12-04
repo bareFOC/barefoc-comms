@@ -798,6 +798,126 @@ impl<const N: usize, C: barefoc_core::common::time::Clock> CommanderNAxis<N, C> 
     }
 }
 
+/// Parsed multi-axis CLI / RTT command produced by [`parse_unified_command`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum UnifiedCommand<'a> {
+    /// Empty line.
+    Empty,
+    /// Select motor index (`0..n_motors`) via `'A'..'Z'` with empty payload.
+    SelectMotor(usize),
+    /// Set target and enable motor index (`0..n_motors`).
+    SetMotorTarget { motor: usize, target: f32 },
+    /// Forward raw motor-letter subcommand to `CommanderNAxis::run`.
+    MotorCommander(&'a str),
+    /// Query current coupling mask (`KX`).
+    QueryCouplingMask,
+    /// Set coupling mask (`KX <mask>`).
+    SetCouplingMask(u8),
+    /// Invalid coupling mask argument (`KX <bad>`).
+    InvalidCouplingMask(&'a str),
+    /// Set joint target (`KT <joint> <rad>`).
+    SetJointTarget { joint: usize, rad: f32 },
+    /// Kinematics subcommand (`K...`) to pass to `KinematicsCommander::handle`.
+    Kinematics(&'a str),
+    /// Set target on currently selected motor (`t <val>`).
+    SetSelectedTarget(f32),
+    /// Enable/disable currently selected motor (`e 1/0/on/off`).
+    SetSelectedEnabled(bool),
+    /// Print status (`s`).
+    Status,
+    /// Print help (`h` / `?`).
+    Help,
+    /// Unrecognized command.
+    Unknown(&'a str),
+}
+
+/// Parses a decimal or `0x`-hexadecimal coupling mask argument.
+pub fn parse_coupling_mask_arg(s: &str) -> Option<u8> {
+    let t = s.trim();
+    if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        u8::from_str_radix(hex, 16).ok()
+    } else {
+        t.parse::<u8>().ok()
+    }
+}
+
+/// Parses a single unified CLI/RTT command line for an `n_motors`-axis board.
+pub fn parse_unified_command<'a>(cmd: &'a str, n_motors: usize) -> UnifiedCommand<'a> {
+    let trimmed = cmd.trim();
+    if trimmed.is_empty() {
+        return UnifiedCommand::Empty;
+    }
+
+    let first = trimmed.chars().next().unwrap_or(' ');
+    let upper = first.to_ascii_uppercase();
+    if upper.is_ascii_uppercase() && upper != 'K' {
+        let mot_idx = (upper as u8 - b'A') as usize;
+        if mot_idx < n_motors {
+            let payload = trimmed[1..].trim_start();
+            if payload.is_empty() {
+                return UnifiedCommand::SelectMotor(mot_idx);
+            } else if let Ok(val) = crate::parse_f32(payload) {
+                return UnifiedCommand::SetMotorTarget {
+                    motor: mot_idx,
+                    target: val,
+                };
+            } else {
+                return UnifiedCommand::MotorCommander(trimmed);
+            }
+        }
+    }
+
+    match first {
+        'K' | 'k' => {
+            let payload = trimmed[1..].trim_start();
+            if payload.starts_with('X') || payload.starts_with('x') {
+                let x_arg = payload[1..].trim_start();
+                if x_arg.is_empty() {
+                    UnifiedCommand::QueryCouplingMask
+                } else if let Some(value) = parse_coupling_mask_arg(x_arg) {
+                    UnifiedCommand::SetCouplingMask(value)
+                } else {
+                    UnifiedCommand::InvalidCouplingMask(x_arg)
+                }
+            } else if payload.starts_with('T') || payload.starts_with('t') {
+                let mut parts = payload[1..].split_whitespace();
+                if let (Some(j_str), Some(r_str)) = (parts.next(), parts.next()) {
+                    if let (Ok(j), Ok(rad)) = (j_str.parse::<usize>(), crate::parse_f32(r_str)) {
+                        if j < n_motors {
+                            return UnifiedCommand::SetJointTarget { joint: j, rad };
+                        }
+                    }
+                }
+                UnifiedCommand::Kinematics(payload)
+            } else {
+                UnifiedCommand::Kinematics(payload)
+            }
+        }
+        't' => {
+            let mut parts = trimmed.split_whitespace();
+            let _ = parts.next();
+            if let Some(val_str) = parts.next() {
+                if let Ok(val) = crate::parse_f32(val_str) {
+                    return UnifiedCommand::SetSelectedTarget(val);
+                }
+            }
+            UnifiedCommand::Unknown(trimmed)
+        }
+        'e' => {
+            let mut parts = trimmed.split_whitespace();
+            let _ = parts.next();
+            let en = match parts.next() {
+                Some(arg) => arg == "1" || arg == "on",
+                None => true,
+            };
+            UnifiedCommand::SetSelectedEnabled(en)
+        }
+        's' => UnifiedCommand::Status,
+        'h' | '?' => UnifiedCommand::Help,
+        _ => UnifiedCommand::Unknown(trimmed),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1078,5 +1198,31 @@ mod tests {
             KinematicsCommander::handle(&mut config, "KS 99:1").unwrap_err(),
             KinematicsCommandError::InvalidIndex(99)
         );
+    }
+
+    #[test]
+    fn test_parse_unified_command() {
+        assert_eq!(parse_unified_command("  ", 4), UnifiedCommand::Empty);
+        assert_eq!(parse_unified_command("B", 4), UnifiedCommand::SelectMotor(1));
+        assert_eq!(
+            parse_unified_command("A 1.5", 4),
+            UnifiedCommand::SetMotorTarget {
+                motor: 0,
+                target: 1.5
+            }
+        );
+        assert_eq!(
+            parse_unified_command("KX 0x03", 4),
+            UnifiedCommand::SetCouplingMask(3)
+        );
+        assert_eq!(
+            parse_unified_command("KT 1 0.5", 4),
+            UnifiedCommand::SetJointTarget { joint: 1, rad: 0.5 }
+        );
+        assert_eq!(
+            parse_unified_command("e 0", 4),
+            UnifiedCommand::SetSelectedEnabled(false)
+        );
+        assert_eq!(parse_unified_command("s", 4), UnifiedCommand::Status);
     }
 }

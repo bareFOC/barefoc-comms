@@ -352,6 +352,27 @@ pub fn multi_motor_profile<const N: usize, B: RegisterBridge>(
     map
 }
 
+/// Seed the `Sensor0SupportedMask..Sensor3SupportedMask`, `REG_COUPLING_MASK_OFFSET`,
+/// and `REG_SENSOR_MAP` entries on an initialized [`RegMap`].
+pub fn seed_kinematics_boot_state<CTX, const CAP: usize, const MAX: usize>(
+    map: &mut RegMap<CTX, CAP, MAX>,
+    coupling_mask: u8,
+    sensor_map: &[u8; 4],
+    encoded_slot_masks: &[u16; 4],
+) {
+    let _ = map.set(REG_COUPLING_MASK_OFFSET, &[coupling_mask]);
+    let _ = map.set(REG_SENSOR_MAP, sensor_map);
+    const MASK_IDS: [RegisterId; 4] = [
+        RegisterId::Sensor0SupportedMask,
+        RegisterId::Sensor1SupportedMask,
+        RegisterId::Sensor2SupportedMask,
+        RegisterId::Sensor3SupportedMask,
+    ];
+    for (id, encoded) in MASK_IDS.iter().zip(encoded_slot_masks.iter()) {
+        let _ = map.set(reg_offset(*id), &encoded.to_le_bytes());
+    }
+}
+
 /// Seed all R/W register bytes in `map` from [`RegisterBridge::read_reg`].
 pub fn sync_rw_from_bridge<B: RegisterBridge, const CAP: usize, const MAX: usize>(
     map: &mut RegMap<B, CAP, MAX>,
@@ -1116,5 +1137,26 @@ mod tests {
         assert_eq!(map.handler().motors[0].gear_ratio, 2.5);
         assert_eq!(map.handler().motors[0].diff_t11, 0.5);
         assert_eq!(map.handler().motors[0].l2_l4, [30.0, 90.0, 40.0]);
+    }
+
+    #[test]
+    fn seed_kinematics_boot_state_populates_masks_and_map() {
+        let clock = NullClock;
+        let mut map = multi_motor_profile([MotorConfig::new(&clock), MotorConfig::new(&clock)]);
+        let masks = [0x0015u16, 0x8003, 0x8000, 0x8000];
+        seed_kinematics_boot_state(&mut map, 0x05, &[1, 0, 2, 3], &masks);
+
+        let mut cmask = [0u8; 1];
+        map.get(REG_COUPLING_MASK_OFFSET, &mut cmask).unwrap();
+        assert_eq!(cmask[0], 0x05);
+
+        let mut smap = [0u8; 4];
+        map.get(REG_SENSOR_MAP, &mut smap).unwrap();
+        assert_eq!(smap, [1, 0, 2, 3]);
+
+        let mut m0 = [0u8; 2];
+        map.get(reg_offset(RegisterId::Sensor0SupportedMask), &mut m0)
+            .unwrap();
+        assert_eq!(u16::from_le_bytes(m0), 0x0015);
     }
 }

@@ -54,9 +54,10 @@ pub mod profile;
 #[cfg(feature = "simplefoc-profile")]
 pub use profile::{
     clamp_coupling_mask, coupling_mask_hook, multi_motor_profile, refresh_telemetry,
-    refresh_telemetry_multi, reg_offset, register_coupling_mask_hook, simplefoc_profile,
-    sync_rw_from_bridge, sync_rw_from_bridge_multi, MultiMotorState, REG_CALIB_CMD,
-    REG_COUPLING_MASK, REG_COUPLING_MASK_OFFSET, REG_MOTOR_SELECT, REG_SAVE_CONFIG, REG_SENSOR_MAP,
+    refresh_telemetry_multi, reg_offset, register_coupling_mask_hook, seed_kinematics_boot_state,
+    simplefoc_profile, sync_rw_from_bridge, sync_rw_from_bridge_multi, MultiMotorState,
+    REG_CALIB_CMD, REG_COUPLING_MASK, REG_COUPLING_MASK_OFFSET, REG_MOTOR_SELECT,
+    REG_SAVE_CONFIG, REG_SENSOR_MAP,
 };
 
 #[cfg(feature = "control-table")]
