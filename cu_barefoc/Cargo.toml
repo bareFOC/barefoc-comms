@@ -16,8 +16,8 @@ path = "src/lib.rs"
 cu29 = { version = "~1.3.3", default-features = false, features = ["std"] }
 cu29-runtime = { version = "~1.3.3", default-features = false, features = ["std"] }
 cu29-traits = { version = "~1.3.0", default-features = false, features = ["std"] }
-# Reused #![no_std] master SDK (path dependency, unchanged).
-barefoc-master = { path = "../../barefoc-master" }
+# Reused #![no_std] master SDK, pinned to the bareFOC organization.
+barefoc-master = { git = "https://github.com/bareFOC/barefoc-master.git", rev = "6c3d27634505b017e7a074738751edf55dffaf80" }
 heapless = "0.8"
 serde = { version = "1.0", features = ["derive"] }
 

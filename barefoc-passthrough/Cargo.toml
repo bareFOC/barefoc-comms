@@ -9,8 +9,9 @@ description = "no_std, zero-heap device-side bus-passthrough server with disarme
 
 [dependencies]
 # Host SDK is reused for the frame codec, constants and the inner transport
-# adapters (same path pattern as cu_barefoc); embedded-io stays on 0.6.
-barefoc-master = { path = "../../barefoc-master" }
+# adapters; embedded-io stays on 0.6. Pinned to the bareFOC organization (same
+# pin as cu_barefoc) so this workspace resolves outside a barefoc-project checkout.
+barefoc-master = { git = "https://github.com/bareFOC/barefoc-master.git", rev = "6c3d27634505b017e7a074738751edf55dffaf80" }
 embedded-hal = { workspace = true }
 embedded-io = { workspace = true }
 
