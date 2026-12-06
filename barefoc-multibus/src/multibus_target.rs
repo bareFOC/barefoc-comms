@@ -15,9 +15,9 @@
 //! `reports/hal_portability_audit.md` §2.2 / §3.2.
 //!
 //! Gated by the `control-table` feature because it references
-//! [`barefoc_core::ControlTable`] and [`barefoc_core::boot::BootTarget`].
+//! [`barefoc_core::ControlTable`] and [`bareboot_helper::BootTarget`].
 
-use barefoc_core::boot::BootTarget;
+use bareboot_helper::BootTarget;
 use barefoc_core::ControlTable;
 
 /// Canonical result of servicing one host-bus event.

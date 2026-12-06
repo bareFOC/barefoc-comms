@@ -34,7 +34,7 @@
 use barefoc_core::control_table::{
     ControlTable, OperatingMode, REG_NODE_ID, REG_POS_P_GAIN, REG_VEL_P_GAIN,
 };
-use barefoc_core::traits::bootloader::BootloaderHandoff;
+use bareboot_helper::BootloaderHandoff;
 use barefoc_core::traits::storage::ConfigStorage;
 use barefoc_core::traits::uid::{HardwareUid, MAX_UID_BYTES};
 

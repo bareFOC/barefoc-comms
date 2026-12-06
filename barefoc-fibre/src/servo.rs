@@ -4,7 +4,7 @@ use barefoc_core::control_table::{
     ControlTable, OperatingMode, REG_ACCELERATION_LIMIT, REG_POS_P_GAIN, REG_VELOCITY_LIMIT,
     REG_VEL_P_GAIN,
 };
-use barefoc_core::traits::bootloader::BootloaderHandoff;
+use bareboot_helper::BootloaderHandoff;
 use barefoc_core::traits::storage::ConfigStorage;
 
 use crate::schema::Endpoint0Handler;

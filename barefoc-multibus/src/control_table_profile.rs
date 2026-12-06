@@ -17,7 +17,7 @@
 //!   the live [`ControlTable`].
 
 use barefoc_core::control_table::*;
-use barefoc_core::traits::bootloader::BootloaderHandoff;
+use bareboot_helper::BootloaderHandoff;
 use barefoc_core::traits::storage::ConfigStorage;
 
 use crate::table::{HookResult, RegEntry, RegMap};

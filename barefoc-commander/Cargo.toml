@@ -8,20 +8,21 @@ rust-version.workspace = true
 description = "Pure-Rust, no_std implementation of the SimpleFOC Commander ASCII serial tuning protocol."
 
 [dependencies]
-barefoc-core = { path = "../../barefoc-core", default-features = false, features = ["boot"], optional = true }
+barefoc-core = { path = "../../barefoc-core", default-features = false, optional = true }
+bareboot-helper = { path = "../../bareboot-helper", default-features = false, optional = true }
 libm = { workspace = true }
 embedded-io = { workspace = true, optional = true }
 defmt = { workspace = true, optional = true }
 
 [dev-dependencies]
-barefoc-core = { path = "../../barefoc-core", default-features = false, features = ["boot"] }
+barefoc-core = { path = "../../barefoc-core", default-features = false, }
 
 embedded-io = { workspace = true }
 
 [features]
 default = ["std", "barefoc", "embedded-io"]
 std = ["barefoc-core?/std"]
-barefoc = ["dep:barefoc-core"]
+barefoc = ["dep:barefoc-core", "dep:bareboot-helper"]
 embedded-io = ["dep:embedded-io"]
 defmt = ["dep:defmt", "barefoc-core?/defmt"]
 

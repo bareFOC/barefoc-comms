@@ -9,7 +9,8 @@ description = "Portable no_std descriptor-driven register-map (control table) se
 
 [dependencies]
 embedded-hal = { workspace = true }
-barefoc-core = { path = "../../barefoc-core", default-features = false, features = ["boot"], optional = true }
+barefoc-core = { path = "../../barefoc-core", default-features = false, optional = true }
+bareboot-helper = { path = "../../bareboot-helper", default-features = false, optional = true }
 barefoc-drivers = { path = "../../barefoc-drivers/barefoc-drivers", default-features = false, optional = true }
 defmt = { workspace = true, optional = true }
 
@@ -28,7 +29,7 @@ simplefoc-profile = ["dep:barefoc-drivers", "dep:barefoc-core"]
 # Kinematics register bridge: enables barefoc-drivers/kinematics feature (Actuator1Dof impl).
 kinematics = ["simplefoc-profile", "barefoc-drivers/kinematics", "barefoc-core/kinematics"]
 # Universal Control Table profile mapping 0x00..0xAF with persistence and bootloader hooks.
-control-table = ["dep:barefoc-core"]
+control-table = ["dep:barefoc-core", "dep:bareboot-helper"]
 
 
 [lints]
