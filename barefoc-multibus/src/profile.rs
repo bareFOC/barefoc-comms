@@ -207,6 +207,9 @@ fn multi_global_sf_hook<const N: usize, B: RegisterBridge>(
     };
     if N > 0 {
         let _ = ctx.motors[0].write_reg(id, value);
+        if matches!(id, RegisterId::BoundaryRayIndex | RegisterId::LutPointIndex) {
+            ctx.rw_dirty = true;
+        }
     }
     HookResult::Applied
 }
@@ -311,6 +314,29 @@ pub fn multi_motor_profile<const N: usize, B: RegisterBridge>(
     motors: [B; N],
 ) -> RegMap<MultiMotorState<N, B>, 896, 192> {
     let mut map = RegMap::new(MultiMotorState::new(motors));
+    fill_multi_motor_profile(&mut map);
+    map
+}
+
+/// In-place variant of [`multi_motor_profile`]: fills `map` (typically a
+/// static placement) without ever materializing a by-value `RegMap`
+/// temporary on the caller's stack. On stack-constrained targets the
+/// by-value return of [`multi_motor_profile`] (several KiB) can overflow
+/// the thread stack into adjacent statics — use this form there.
+pub fn multi_motor_profile_into<const N: usize, B: RegisterBridge>(
+    map: &mut RegMap<MultiMotorState<N, B>, 896, 192>,
+    motors: [B; N],
+) {
+    *map = RegMap::new(MultiMotorState::new(motors));
+    fill_multi_motor_profile(map);
+}
+
+/// Register-descriptor filling shared by [`multi_motor_profile`] and
+/// [`multi_motor_profile_into`]; `map` must already hold the final
+/// handler context (`RegMap::new(ctx)`).
+fn fill_multi_motor_profile<const N: usize, B: RegisterBridge>(
+    map: &mut RegMap<MultiMotorState<N, B>, 896, 192>,
+) {
     for id in RegisterId::ALL {
         if id == RegisterId::Position {
             continue;
@@ -348,8 +374,7 @@ pub fn multi_motor_profile<const N: usize, B: RegisterBridge>(
     let smap_hook: crate::table::WriteHookFn<MultiMotorState<N, B>> = sensor_map_hook::<N, B>;
     map.add_register(RegEntry::rw_hooked(REG_SENSOR_MAP, 4, smap_hook))
         .expect("multi_motor_profile REG_SENSOR_MAP registration failed");
-    sync_rw_from_bridge_multi(&mut map);
-    map
+    sync_rw_from_bridge_multi(map);
 }
 
 /// Seed the `Sensor0SupportedMask..Sensor3SupportedMask`, `REG_COUPLING_MASK_OFFSET`,
