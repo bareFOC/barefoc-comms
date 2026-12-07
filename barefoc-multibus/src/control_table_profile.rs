@@ -155,11 +155,42 @@ fn calib_hook<S: ConfigStorage, B>(
     }
 }
 
+/// Write hook for the per-joint outer-controller mode and ADRC tuning
+/// registers (extended MultiBus space `0x264..0x2A8`): publishes the
+/// written bytes into the live [`ControlTable`] fields so the
+/// transactional apply and the firmware outer loops see the same tuning
+/// the host wrote. The offset selects joint + parameter.
+fn adrc_hook<S, B>(ctx: &mut ControlTableContext<S, B>, offset: u16, bytes: &[u8]) -> HookResult {
+    let off = offset as usize;
+    if (REG_OUTER_CONTROLLER0_MODE..REG_OUTER_CONTROLLER0_MODE + 4).contains(&off) {
+        if !bytes.is_empty() {
+            let _ = ctx.table.set_outer_controller_mode_raw(off - REG_OUTER_CONTROLLER0_MODE, bytes[0]);
+        }
+    } else if bytes.len() >= 4 && off >= REG_ADRC_JOINT0_BASE {
+        let rel = off - REG_ADRC_JOINT0_BASE;
+        let slot = rel / REG_ADRC_JOINT_STRIDE;
+        let v = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        match rel % REG_ADRC_JOINT_STRIDE {
+            0x00 => ctx.table.set_adrc_omega_c(slot, v),
+            0x04 => ctx.table.set_adrc_omega_o(slot, v),
+            0x08 => ctx.table.set_adrc_b0(slot, v),
+            0x0C => ctx.table.set_adrc_limit(slot, v),
+            _ => {}
+        }
+    }
+    HookResult::Applied
+}
+
 /// Build a MultiBus [`RegMap`] from a [`ControlTableContext`].
+///
+/// The bank extends to [`CONTROL_TABLE_EXTENDED_SIZE`] (`0x2A8`) so the
+/// per-joint outer-controller/ADRC registers (`0x264..0x2A8`) are served
+/// alongside the 512-byte table; descriptor capacity covers them.
 pub fn control_table_profile<S: ConfigStorage, B: BootloaderHandoff>(
     ctx: ControlTableContext<S, B>,
-) -> RegMap<ControlTableContext<S, B>, CONTROL_TABLE_SIZE, 128> {
-    let mut map: RegMap<ControlTableContext<S, B>, CONTROL_TABLE_SIZE, 128> = RegMap::new(ctx);
+) -> RegMap<ControlTableContext<S, B>, CONTROL_TABLE_EXTENDED_SIZE, 160> {
+    let mut map: RegMap<ControlTableContext<S, B>, CONTROL_TABLE_EXTENDED_SIZE, 160> =
+        RegMap::new(ctx);
 
     // -----------------------------------------------------------------------
     // EEPROM Area (0x00..0x5F)
@@ -336,6 +367,24 @@ pub fn control_table_profile<S: ConfigStorage, B: BootloaderHandoff>(
     let _ = map.add_register(RegEntry::ro(REG_TOTAL_REVOLUTIONS as u16, 8));
     let _ = map.add_register(RegEntry::ro(REG_FAULT_HISTORY as u16, 16));
 
+    // Per-joint outer-controller mode + ADRC tuning (extended space
+    // `0x264..0x2A8`): R/W with a hook publishing writes into the table.
+    for slot in 0..4 {
+        if let Some(off) = reg_outer_controller_mode(slot) {
+            let _ = map.add_register(RegEntry::rw_hooked(off as u16, 1, adrc_hook::<S, B>));
+        }
+        for off in [
+            reg_adrc_omega_c(slot),
+            reg_adrc_omega_o(slot),
+            reg_adrc_b0(slot),
+            reg_adrc_limit(slot),
+        ] {
+            if let Some(off) = off {
+                let _ = map.add_register(RegEntry::rw_hooked(off as u16, 4, adrc_hook::<S, B>));
+            }
+        }
+    }
+
     // Seed map bank from initial context table
     sync_all_to_map(&mut map);
 
@@ -343,7 +392,9 @@ pub fn control_table_profile<S: ConfigStorage, B: BootloaderHandoff>(
 }
 
 /// Synchronize all registers from `handler().table` into the MultiBus bank.
-pub fn sync_all_to_map<S, B>(map: &mut RegMap<ControlTableContext<S, B>, CONTROL_TABLE_SIZE, 128>) {
+pub fn sync_all_to_map<S, B>(
+    map: &mut RegMap<ControlTableContext<S, B>, CONTROL_TABLE_EXTENDED_SIZE, 160>,
+) {
     let t = map.handler().table;
     let _ = map.set(REG_MODEL_NUMBER as u16, &t.read_u16(REG_MODEL_NUMBER).to_le_bytes());
     let _ = map.set(REG_FIRMWARE_VERSION as u16, &[t.read_u8(REG_FIRMWARE_VERSION)]);
@@ -443,6 +494,25 @@ pub fn sync_all_to_map<S, B>(map: &mut RegMap<ControlTableContext<S, B>, CONTROL
         fault_bytes[start..start + FAULT_RECORD_SIZE].copy_from_slice(&bytes);
     }
     let _ = map.set(REG_FAULT_HISTORY as u16, &fault_bytes);
+
+    // Per-joint outer-controller mode + ADRC tuning (extended space).
+    for slot in 0..4 {
+        if let Some(off) = reg_outer_controller_mode(slot) {
+            let _ = map.set(off as u16, &[t.outer_controller_mode_raw(slot)]);
+        }
+        if let Some(off) = reg_adrc_omega_c(slot) {
+            let _ = map.set(off as u16, &t.adrc_omega_c(slot).to_le_bytes());
+        }
+        if let Some(off) = reg_adrc_omega_o(slot) {
+            let _ = map.set(off as u16, &t.adrc_omega_o(slot).to_le_bytes());
+        }
+        if let Some(off) = reg_adrc_b0(slot) {
+            let _ = map.set(off as u16, &t.adrc_b0(slot).to_le_bytes());
+        }
+        if let Some(off) = reg_adrc_limit(slot) {
+            let _ = map.set(off as u16, &t.adrc_limit(slot).to_le_bytes());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -540,6 +610,36 @@ mod tests {
         let mut val = [0u8; 1];
         let _ = map.get(REG_SAVE_CONFIG_CMD as u16, &mut val).unwrap();
         assert_eq!(val[0], 0x00);
+    }
+
+    #[test]
+    fn test_adrc_extended_registers_sync_both_ways() {
+        let mut table = ControlTable::new();
+        assert!(table.set_adrc_params(1, 22.0, 88.0, 3.0, 9.0));
+        let storage = MockStorage { save_count: 0 };
+        let ctx = ControlTableContext::new(table, Some(storage), None::<MockBootloader>);
+        let mut map = control_table_profile(ctx);
+
+        // Table → bank (seeded by sync_all_to_map in the builder).
+        let mut buf = [0u8; 4];
+        map.get(reg_adrc_omega_c(1).unwrap() as u16, &mut buf).unwrap();
+        assert_eq!(f32::from_le_bytes(buf), 22.0);
+        map.get(reg_adrc_b0(1).unwrap() as u16, &mut buf).unwrap();
+        assert_eq!(f32::from_le_bytes(buf), 3.0);
+
+        // Bus write → table (hook publishes into ControlTable fields).
+        let off = reg_outer_controller_mode(1).unwrap();
+        map.write_phase(&[(off >> 8) as u8, off as u8, OuterControllerMode::Adrc as u8]).unwrap();
+        assert_eq!(map.handler().table.outer_controller_mode(1), OuterControllerMode::Adrc);
+
+        let off = reg_adrc_omega_o(1).unwrap();
+        let mut phase = vec![(off >> 8) as u8, off as u8];
+        phase.extend_from_slice(&99.0f32.to_le_bytes());
+        map.write_phase(&phase).unwrap();
+        assert_eq!(map.handler().table.adrc_omega_o(1), 99.0);
+
+        // Joint 0 untouched by joint-1 writes.
+        assert_eq!(map.handler().table.outer_controller_mode(0), OuterControllerMode::Pid);
     }
 
     fn dummy_align_handler(table: &mut ControlTable, _axis: usize) {
@@ -660,8 +760,8 @@ mod tests {
 
     type ProfileServer = RegServer<
         ControlTableContext<MockStorage, MockBootloader>,
-        CONTROL_TABLE_SIZE,
-        128,
+        CONTROL_TABLE_EXTENDED_SIZE,
+        160,
     >;
 
     /// Minimal host-side I2C loopback: master frames lower directly into the
