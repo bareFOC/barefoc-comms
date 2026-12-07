@@ -385,6 +385,16 @@ pub fn control_table_profile<S: ConfigStorage, B: BootloaderHandoff>(
         }
     }
 
+    // Raw diagnostic telemetry (extended space `0x2A8..0x2C0`,
+    // automated-hil-test-harness): read-only HIL diagnostics published
+    // by the firmware runner each tick; never writable from the bus.
+    let _ = map.add_register(RegEntry::ro(REG_SAMPLE_TIMESTAMP_US as u16, 4));
+    let _ = map.add_register(RegEntry::ro(REG_SAMPLE_LOOP_TIME_US as u16, 2));
+    let _ = map.add_register(RegEntry::ro(REG_RAW_SENSOR_ANGLE as u16, 4));
+    let _ = map.add_register(RegEntry::ro(REG_PHASE_CURRENT_A as u16, 4));
+    let _ = map.add_register(RegEntry::ro(REG_PHASE_CURRENT_B as u16, 4));
+    let _ = map.add_register(RegEntry::ro(REG_PHASE_CURRENT_C as u16, 4));
+
     // Seed map bank from initial context table
     sync_all_to_map(&mut map);
 
@@ -513,6 +523,15 @@ pub fn sync_all_to_map<S, B>(
             let _ = map.set(off as u16, &t.adrc_limit(slot).to_le_bytes());
         }
     }
+
+    // Raw HIL diagnostic telemetry (extended space `0x2A8..0x2C0`):
+    // published by the firmware runner; RO from the bus.
+    let _ = map.set(REG_SAMPLE_TIMESTAMP_US as u16, &t.sample_timestamp_us().to_le_bytes());
+    let _ = map.set(REG_SAMPLE_LOOP_TIME_US as u16, &t.sample_loop_time_us().to_le_bytes());
+    let _ = map.set(REG_RAW_SENSOR_ANGLE as u16, &t.raw_sensor_angle().to_le_bytes());
+    let _ = map.set(REG_PHASE_CURRENT_A as u16, &t.phase_current_a().to_le_bytes());
+    let _ = map.set(REG_PHASE_CURRENT_B as u16, &t.phase_current_b().to_le_bytes());
+    let _ = map.set(REG_PHASE_CURRENT_C as u16, &t.phase_current_c().to_le_bytes());
 }
 
 #[cfg(test)]
@@ -640,6 +659,38 @@ mod tests {
 
         // Joint 0 untouched by joint-1 writes.
         assert_eq!(map.handler().table.outer_controller_mode(0), OuterControllerMode::Pid);
+    }
+
+    #[test]
+    fn test_hil_telemetry_registers_sync_and_are_read_only() {
+        // automated-hil-test-harness: telemetry stamped on the table is
+        // served read-only at the canonical extended offsets 0x2A8..0x2C0.
+        let mut table = ControlTable::new();
+        table.set_raw_telemetry(777_000, 123, 3.25, 0.5, f32::NAN, -0.25);
+        let ctx = ControlTableContext::new(table, None::<MockStorage>, None::<MockBootloader>);
+        let mut map = control_table_profile(ctx);
+
+        let mut buf4 = [0u8; 4];
+        map.get(REG_SAMPLE_TIMESTAMP_US as u16, &mut buf4).unwrap();
+        assert_eq!(u32::from_le_bytes(buf4), 777_000);
+        let mut buf2 = [0u8; 2];
+        map.get(REG_SAMPLE_LOOP_TIME_US as u16, &mut buf2).unwrap();
+        assert_eq!(u16::from_le_bytes(buf2), 123);
+        map.get(REG_RAW_SENSOR_ANGLE as u16, &mut buf4).unwrap();
+        assert_eq!(f32::from_le_bytes(buf4), 3.25);
+        map.get(REG_PHASE_CURRENT_A as u16, &mut buf4).unwrap();
+        assert_eq!(f32::from_le_bytes(buf4), 0.5);
+        map.get(REG_PHASE_CURRENT_B as u16, &mut buf4).unwrap();
+        assert!(f32::from_le_bytes(buf4).is_nan());
+        map.get(REG_PHASE_CURRENT_C as u16, &mut buf4).unwrap();
+        assert_eq!(f32::from_le_bytes(buf4), -0.25);
+
+        // Read-only from the bus.
+        assert_eq!(
+            map.write_phase(&[(REG_RAW_SENSOR_ANGLE >> 8) as u8, REG_RAW_SENSOR_ANGLE as u8, 1, 2, 3, 4]),
+            Err(crate::table::Error::ReadOnly)
+        );
+        assert_eq!(map.handler().table.raw_sensor_angle(), 3.25);
     }
 
     fn dummy_align_handler(table: &mut ControlTable, _axis: usize) {

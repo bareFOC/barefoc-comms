@@ -75,7 +75,7 @@ pub fn save_config_hook<B: RegisterBridge>(
 /// Panics if any register fails registration.
 pub fn simplefoc_profile<B: RegisterBridge>(
     bridge: B,
-) -> RegMap<B, 896, 192> {
+) -> RegMap<B, 896, 200> {
     let mut map = RegMap::new(bridge);
     for id in RegisterId::ALL {
         if id == RegisterId::Position {
@@ -312,7 +312,7 @@ pub fn register_sensor_map_hook<CTX, const CAP: usize, const MAX: usize>(
 /// Panics if any register fails registration (zero silent drops).
 pub fn multi_motor_profile<const N: usize, B: RegisterBridge>(
     motors: [B; N],
-) -> RegMap<MultiMotorState<N, B>, 896, 192> {
+) -> RegMap<MultiMotorState<N, B>, 896, 200> {
     let mut map = RegMap::new(MultiMotorState::new(motors));
     fill_multi_motor_profile(&mut map);
     map
@@ -324,7 +324,7 @@ pub fn multi_motor_profile<const N: usize, B: RegisterBridge>(
 /// by-value return of [`multi_motor_profile`] (several KiB) can overflow
 /// the thread stack into adjacent statics — use this form there.
 pub fn multi_motor_profile_into<const N: usize, B: RegisterBridge>(
-    map: &mut RegMap<MultiMotorState<N, B>, 896, 192>,
+    map: &mut RegMap<MultiMotorState<N, B>, 896, 200>,
     motors: [B; N],
 ) {
     *map = RegMap::new(MultiMotorState::new(motors));
@@ -335,7 +335,7 @@ pub fn multi_motor_profile_into<const N: usize, B: RegisterBridge>(
 /// [`multi_motor_profile_into`]; `map` must already hold the final
 /// handler context (`RegMap::new(ctx)`).
 fn fill_multi_motor_profile<const N: usize, B: RegisterBridge>(
-    map: &mut RegMap<MultiMotorState<N, B>, 896, 192>,
+    map: &mut RegMap<MultiMotorState<N, B>, 896, 200>,
 ) {
     for id in RegisterId::ALL {
         if id == RegisterId::Position {
