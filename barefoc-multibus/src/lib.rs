@@ -70,6 +70,7 @@ pub mod control_table_bridge {
 }
 
 
+pub mod can_target;
 pub mod client;
 #[cfg(feature = "control-table")]
 pub mod multibus_target;
@@ -79,6 +80,9 @@ pub mod strobe;
 pub mod table;
 pub mod transport;
 
+pub use can_target::{
+    CanHw, CanMultibusTarget, CanServiceOutcome, BROADCAST_ID, DATA_ID_BASE, INST_STATUS, TX_OFFSET,
+};
 pub use client::{ClientError, RegClientI2c, RegClientSpi};
 #[cfg(feature = "control-table")]
 pub use multibus_target::{BusServiceOutcome, MultiBusTarget};
