@@ -17,8 +17,11 @@ pub const REG_MOTOR_SELECT: u16 = RegisterId::MotorSelect.aligned_offset();
 /// Universal register offset for `CalibCommand` (4-byte aligned).
 pub const REG_CALIB_CMD: u16 = RegisterId::CalibCommand.aligned_offset();
 
-/// Universal register offset for SaveConfig command trigger (non-overlapping, 4-byte aligned).
-pub const REG_SAVE_CONFIG: u16 = RegisterId::ALIGNED_SPAN;
+/// Universal register offset for SaveConfig command trigger (pinned, 4-byte aligned).
+///
+/// Pinned at `0x0370` (top of the 896-byte MultiBus bank) so adding entries to
+/// [`RegisterId::ALL`] never silently shifts `REG_SAVE_CONFIG` or adjacent extension slots.
+pub const REG_SAVE_CONFIG: u16 = 0x0370;
 
 /// Logical control-table address of the 1-DOF/2-DOF coupling bitmask (`0xE3`).
 ///
@@ -27,14 +30,52 @@ pub const REG_SAVE_CONFIG: u16 = RegisterId::ALIGNED_SPAN;
 /// byte offsets instead (see [`REG_COUPLING_MASK_OFFSET`]).
 pub const REG_COUPLING_MASK: u16 = 0xE3;
 
-/// Byte offset of the coupling bitmask in the generic MultiBus register profile.
-///
-/// The profile places extension registers after [`RegisterId::ALIGNED_SPAN`]; this
-/// slot was previously used by `REG_TOPOLOGY_MODE`.
-pub const REG_COUPLING_MASK_OFFSET: u16 = RegisterId::ALIGNED_SPAN + 4;
+/// Byte offset of the coupling bitmask in the generic MultiBus register profile (pinned).
+pub const REG_COUPLING_MASK_OFFSET: u16 = 0x0374;
 
-/// Universal register offset for 4-channel SensorMap `[u8; 4]` (non-overlapping, 4-byte aligned).
-pub const REG_SENSOR_MAP: u16 = RegisterId::ALIGNED_SPAN + 8;
+/// Universal register offset for 4-channel SensorMap `[u8; 4]` (pinned, 4-byte aligned).
+pub const REG_SENSOR_MAP: u16 = 0x0378;
+
+/// Read-only `u32` register offset exposing [`SCHEMA_HASH`] for host script verification.
+pub const REG_SCHEMA_HASH: u16 = 0x037C;
+
+/// Compile-time FNV-1a hash of the MultiBus register layout (`RegisterId::ALL` offsets/sizes
+/// plus pinned extension offsets). Host scripts check [`REG_SCHEMA_HASH`] at startup.
+pub const SCHEMA_HASH: u32 = {
+    let mut h: u32 = 0x811C_9DC5;
+    let mut i = 0usize;
+    while i < RegisterId::ALL.len() {
+        let id = RegisterId::ALL[i];
+        let off = RegisterId::ALIGNED_OFFSETS[i];
+        let bytes = [id as u8, (off & 0xFF) as u8, (off >> 8) as u8, id.expected_size() as u8];
+        let mut j = 0usize;
+        while j < 4 {
+            h ^= bytes[j] as u32;
+            h = h.wrapping_mul(0x0100_0193);
+            j += 1;
+        }
+        i += 1;
+    }
+    let ext = [
+        (REG_SAVE_CONFIG & 0xFF) as u8,
+        (REG_SAVE_CONFIG >> 8) as u8,
+        (REG_COUPLING_MASK_OFFSET & 0xFF) as u8,
+        (REG_COUPLING_MASK_OFFSET >> 8) as u8,
+        (REG_SENSOR_MAP & 0xFF) as u8,
+        (REG_SENSOR_MAP >> 8) as u8,
+        (REG_SCHEMA_HASH & 0xFF) as u8,
+        (REG_SCHEMA_HASH >> 8) as u8,
+    ];
+    let mut k = 0usize;
+    while k < ext.len() {
+        h ^= ext[k] as u32;
+        h = h.wrapping_mul(0x0100_0193);
+        k += 1;
+    }
+    h
+};
+
+const _: () = assert!(RegisterId::ALIGNED_SPAN <= REG_SAVE_CONFIG);
 
 /// Return the 4-byte-aligned, non-overlapping byte offset for `id`.
 #[inline]
@@ -95,6 +136,9 @@ pub fn simplefoc_profile<B: RegisterBridge>(
     let hook: crate::table::WriteHookFn<B> = save_config_hook::<B>;
     map.add_register(RegEntry::rw_hooked(REG_SAVE_CONFIG, 1, hook))
         .expect("simplefoc_profile REG_SAVE_CONFIG registration failed");
+    map.add_register(RegEntry::ro(REG_SCHEMA_HASH, 4))
+        .expect("simplefoc_profile REG_SCHEMA_HASH registration failed");
+    let _ = map.set(REG_SCHEMA_HASH, &SCHEMA_HASH.to_le_bytes());
     sync_rw_from_bridge(&mut map);
     map
 }
@@ -374,6 +418,9 @@ fn fill_multi_motor_profile<const N: usize, B: RegisterBridge>(
     let smap_hook: crate::table::WriteHookFn<MultiMotorState<N, B>> = sensor_map_hook::<N, B>;
     map.add_register(RegEntry::rw_hooked(REG_SENSOR_MAP, 4, smap_hook))
         .expect("multi_motor_profile REG_SENSOR_MAP registration failed");
+    map.add_register(RegEntry::ro(REG_SCHEMA_HASH, 4))
+        .expect("multi_motor_profile REG_SCHEMA_HASH registration failed");
+    let _ = map.set(REG_SCHEMA_HASH, &SCHEMA_HASH.to_le_bytes());
     sync_rw_from_bridge_multi(map);
 }
 

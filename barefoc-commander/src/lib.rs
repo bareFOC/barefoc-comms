@@ -17,6 +17,7 @@
 pub mod commander;
 pub mod io;
 pub mod kinematics;
+pub mod sensorless;
 #[cfg(feature = "barefoc")]
 pub mod motor;
 #[cfg(feature = "barefoc")]
