@@ -62,7 +62,7 @@ pub fn parse_f32(s: &str) -> Result<f32, ()> {
         return Err(());
     }
 
-    let mut integer_val: u64 = 0;
+    let mut integer_val: u32 = 0;
     if !int_part.is_empty() {
         for &b in int_part.as_bytes() {
             if !b.is_ascii_digit() {
@@ -70,33 +70,48 @@ pub fn parse_f32(s: &str) -> Result<f32, ()> {
             }
             integer_val = integer_val
                 .checked_mul(10)
-                .and_then(|v| v.checked_add((b - b'0') as u64))
+                .and_then(|v| v.checked_add((b - b'0') as u32))
                 .ok_or(())?;
         }
     } else if frac_part.is_none() {
         return Err(());
     }
 
-    let mut frac_val: u64 = 0;
-    let mut frac_div: f64 = 1.0;
+    let mut frac_val: u32 = 0;
+    let mut frac_scale: u32 = 1;
+    let mut has_frac = false;
     if let Some(frac) = frac_part {
         if frac.is_empty() && int_part.is_empty() {
             return Err(());
         }
+        has_frac = !frac.is_empty();
         for &b in frac.as_bytes() {
             if !b.is_ascii_digit() {
                 return Err(());
             }
-            frac_val = frac_val
-                .checked_mul(10)
-                .and_then(|v| v.checked_add((b - b'0') as u64))
-                .ok_or(())?;
-            frac_div *= 10.0;
+            if let (Some(fv), Some(fs)) = (
+                frac_val.checked_mul(10).and_then(|v| v.checked_add((b - b'0') as u32)),
+                frac_scale.checked_mul(10),
+            ) {
+                frac_val = fv;
+                frac_scale = fs;
+            }
         }
     }
 
-    let result = (integer_val as f64) + ((frac_val as f64) / frac_div);
-    let result_f32 = result as f32;
+    // Use single-precision `f32` hardware FPU math (avoiding ~2.6 KiB of soft-f64
+    // helpers on Cortex-M33/M4). Combine integer + fraction into one division
+    // when it fits in `u32` so common decimals round to the exact IEEE-754 `f32`.
+    let result_f32 = if !has_frac {
+        integer_val as f32
+    } else if let Some(combined) = integer_val
+        .checked_mul(frac_scale)
+        .and_then(|v| v.checked_add(frac_val))
+    {
+        (combined as f32) / (frac_scale as f32)
+    } else {
+        (integer_val as f32) + ((frac_val as f32) / (frac_scale as f32))
+    };
     Ok(if negative { -result_f32 } else { result_f32 })
 }
 

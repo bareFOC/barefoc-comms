@@ -17,6 +17,17 @@ pub const REG_MOTOR_SELECT: u16 = RegisterId::MotorSelect.aligned_offset();
 /// Universal register offset for `CalibCommand` (4-byte aligned).
 pub const REG_CALIB_CMD: u16 = RegisterId::CalibCommand.aligned_offset();
 
+/// Pinned ASCII human-readable node/board name (15 chars + NUL, mirrors `REG_BOARD_NAME`).
+pub const REG_BOARD_NAME: u16 = 0x0328;
+/// Pinned ASCII human-readable joint names (11 chars + NUL each, mirrors `REG_JOINT0..3_NAME`).
+pub const REG_JOINT0_NAME: u16 = 0x0338;
+pub const REG_JOINT1_NAME: u16 = 0x0344;
+pub const REG_JOINT2_NAME: u16 = 0x0350;
+pub const REG_JOINT3_NAME: u16 = 0x035C;
+
+/// Pinned 4-byte per-slot TMAG5273 CORDIC angle plane selector (`[S0, S1, S2, S3]`: `0=XY`, `1=YZ`, `2=XZ`).
+pub const REG_SENSOR_ANGLE_PLANES: u16 = 0x0368;
+
 /// Universal register offset for SaveConfig command trigger (pinned, 4-byte aligned).
 ///
 /// Pinned at `0x0370` (top of the 896-byte MultiBus bank) so adding entries to
@@ -38,6 +49,63 @@ pub const REG_SENSOR_MAP: u16 = 0x0378;
 
 /// Read-only `u32` register offset exposing [`SCHEMA_HASH`] for host script verification.
 pub const REG_SCHEMA_HASH: u16 = 0x037C;
+
+/// Pinned read-only 16-byte `[Bx, By, Bz, |B|]` (`f32` LE, mT) slots for up to 4 3D Hall sensors.
+pub const REG_MAG_X: u16 = 0x0380;
+pub const REG_MAG_Y: u16 = 0x0384;
+pub const REG_MAG_Z: u16 = 0x0388;
+pub const REG_MAG_NORM: u16 = 0x038C;
+pub const REG_MAG_SLOT0: u16 = 0x0380;
+pub const REG_MAG_SLOT1: u16 = 0x0390;
+pub const REG_MAG_SLOT2: u16 = 0x03A0;
+pub const REG_MAG_SLOT3: u16 = 0x03B0;
+
+/// Pinned SensorLut1D<16> control & telemetry registers (4-byte aligned, per `REG_MOTOR_SELECT`).
+///
+/// - `REG_SENSOR_LUT_CTRL` (`u8` RW): `0x01` clear+disable, `0x02` commit staged `(INDEX, RAW, MECH)`,
+///   `0x03` enable (if len >= 2), `0x04` disable (keeps knots), `0x05` `wrap_2pi=true`,
+///   `0x06` `wrap_2pi=false`. Self-clears to `0` after processing.
+/// - `REG_SENSOR_LUT_FLAGS` (`u8` RO): bit0 = `enabled`, bit1 = `wrap_2pi`.
+/// - `REG_SENSOR_LUT_LEN` (`u8` RO): valid knot count (`0..=16`).
+/// - `REG_SENSOR_LUT_INDEX` (`u8` RW): knot index selector (`0..=15`).
+/// - `REG_SENSOR_LUT_RAW` (`f32` RW): raw sensor angle (rad) for knot `INDEX`.
+/// - `REG_SENSOR_LUT_MECH` (`f32` RW): true mechanical angle (rad) for knot `INDEX`.
+/// - `REG_RAW_ANGLE` (`f32` RO): unlinearized raw shaft angle (rad) before `SensorLut1D` & `zero_offset`.
+pub const REG_SENSOR_LUT_CTRL: u16 = 0x03C0;
+pub const REG_SENSOR_LUT_FLAGS: u16 = 0x03C1;
+pub const REG_SENSOR_LUT_LEN: u16 = 0x03C2;
+pub const REG_SENSOR_LUT_INDEX: u16 = 0x03C3;
+pub const REG_SENSOR_LUT_RAW: u16 = 0x03C4;
+pub const REG_SENSOR_LUT_MECH: u16 = 0x03C8;
+pub const REG_RAW_ANGLE: u16 = 0x03CC;
+
+/// Pinned `u8` RW command register to soft-reset straight back into the application.
+///
+/// Write [`CMD_REBOOT_APP`] (`0xA5`) to disarm all motors, clear any BareBoot
+/// bootloader request mailbox, and trigger `SCB::sys_reset()` straight back into
+/// the app (NOT bootloader). Self-clears to `0`.
+pub const REG_REBOOT_APP: u16 = 0x03D0;
+/// Magic value written to [`REG_REBOOT_APP`] (`0x03D0`) to trigger an app soft-reset.
+pub const CMD_REBOOT_APP: u8 = 0xA5;
+
+/// Pinned downstream I2C sensor passthrough proxy registers (`0x03D4..=0x03E3`).
+///
+/// Exposes `barefoc_core::execute_sensor_proxy` over MultiBus on
+/// `SENSOR_PROXY_BUS_I2C` (`0`) without reconfiguring sensor slots:
+/// - [`REG_I2C_PROXY_CMD`] (`u8` RW): command (`0`=none, `1`=transfer/`write_read`,
+///   `2`=write, `3`=read — matches `barefoc_core::SENSOR_PROXY_CMD_*`). Self-clears to `0`.
+/// - [`REG_I2C_PROXY_STATUS`] (`u8` RO): status (`0`=OK, `1`=busy, `2`=bus_err/NACK,
+///   `3`=unsupported_bus, `4`=motors_armed — matches `barefoc_core::SENSOR_PROXY_STATUS_*`).
+/// - [`REG_I2C_PROXY_ADDR`] (`u8` RW): 7-bit downstream I2C address (`0x08..=0x7F`).
+/// - [`REG_I2C_PROXY_LEN`] (`u8` RW): payload length (`0..=8`).
+/// - [`REG_I2C_PROXY_REG`] (`u8` RW): sensor register byte (for `write_read` / register writes).
+/// - [`REG_I2C_PROXY_DATA`] (`[u8; 8]` RW, `0x03DC..=0x03E3`): TX bytes on write; RX bytes after read.
+pub const REG_I2C_PROXY_CMD: u16 = 0x03D4;
+pub const REG_I2C_PROXY_STATUS: u16 = 0x03D5;
+pub const REG_I2C_PROXY_ADDR: u16 = 0x03D6;
+pub const REG_I2C_PROXY_LEN: u16 = 0x03D7;
+pub const REG_I2C_PROXY_REG: u16 = 0x03D8;
+pub const REG_I2C_PROXY_DATA: u16 = 0x03DC;
 
 /// Compile-time FNV-1a hash of the MultiBus register layout (`RegisterId::ALL` offsets/sizes
 /// plus pinned extension offsets). Host scripts check [`REG_SCHEMA_HASH`] at startup.
@@ -116,7 +184,7 @@ pub fn save_config_hook<B: RegisterBridge>(
 /// Panics if any register fails registration.
 pub fn simplefoc_profile<B: RegisterBridge>(
     bridge: B,
-) -> RegMap<B, 896, 200> {
+) -> RegMap<B, 1008, 228> {
     let mut map = RegMap::new(bridge);
     for id in RegisterId::ALL {
         if id == RegisterId::Position {
@@ -196,7 +264,8 @@ impl<const N: usize, B: RegisterBridge> MultiMotorState<N, B> {
 }
 
 /// Write hook for motor window registers (`RegisterId <= 0x6C`).
-/// Dispatches `write_reg` to `ctx.motors[ctx.selected]`.
+/// Dispatches `write_reg` to `ctx.motors[ctx.selected]`, except
+/// `RegisterId::EnableAll`, which broadcasts to all motors `0..N`.
 fn multi_motor_sf_hook<const N: usize, B: RegisterBridge>(
     ctx: &mut MultiMotorState<N, B>,
     offset: u16,
@@ -210,6 +279,12 @@ fn multi_motor_sf_hook<const N: usize, B: RegisterBridge>(
         Ok(v) => v,
         Err(_) => return HookResult::Applied,
     };
+    if id == RegisterId::EnableAll {
+        for m in ctx.motors.iter_mut() {
+            let _ = m.write_reg(id, value.clone());
+        }
+        return HookResult::Applied;
+    }
     let sel = ctx.selected as usize;
     if sel < N {
         let _ = ctx.motors[sel].write_reg(id, value);
@@ -356,7 +431,7 @@ pub fn register_sensor_map_hook<CTX, const CAP: usize, const MAX: usize>(
 /// Panics if any register fails registration (zero silent drops).
 pub fn multi_motor_profile<const N: usize, B: RegisterBridge>(
     motors: [B; N],
-) -> RegMap<MultiMotorState<N, B>, 896, 200> {
+) -> RegMap<MultiMotorState<N, B>, 1008, 228> {
     let mut map = RegMap::new(MultiMotorState::new(motors));
     fill_multi_motor_profile(&mut map);
     map
@@ -368,7 +443,7 @@ pub fn multi_motor_profile<const N: usize, B: RegisterBridge>(
 /// by-value return of [`multi_motor_profile`] (several KiB) can overflow
 /// the thread stack into adjacent statics — use this form there.
 pub fn multi_motor_profile_into<const N: usize, B: RegisterBridge>(
-    map: &mut RegMap<MultiMotorState<N, B>, 896, 200>,
+    map: &mut RegMap<MultiMotorState<N, B>, 1008, 228>,
     motors: [B; N],
 ) {
     *map = RegMap::new(MultiMotorState::new(motors));
@@ -379,7 +454,7 @@ pub fn multi_motor_profile_into<const N: usize, B: RegisterBridge>(
 /// [`multi_motor_profile_into`]; `map` must already hold the final
 /// handler context (`RegMap::new(ctx)`).
 fn fill_multi_motor_profile<const N: usize, B: RegisterBridge>(
-    map: &mut RegMap<MultiMotorState<N, B>, 896, 200>,
+    map: &mut RegMap<MultiMotorState<N, B>, 1008, 228>,
 ) {
     for id in RegisterId::ALL {
         if id == RegisterId::Position {
@@ -418,8 +493,48 @@ fn fill_multi_motor_profile<const N: usize, B: RegisterBridge>(
     let smap_hook: crate::table::WriteHookFn<MultiMotorState<N, B>> = sensor_map_hook::<N, B>;
     map.add_register(RegEntry::rw_hooked(REG_SENSOR_MAP, 4, smap_hook))
         .expect("multi_motor_profile REG_SENSOR_MAP registration failed");
+    map.add_register(RegEntry::rw(REG_SENSOR_ANGLE_PLANES, 4))
+        .expect("multi_motor_profile REG_SENSOR_ANGLE_PLANES registration failed");
     map.add_register(RegEntry::ro(REG_SCHEMA_HASH, 4))
         .expect("multi_motor_profile REG_SCHEMA_HASH registration failed");
+    map.add_register(RegEntry::rw(REG_BOARD_NAME, 16))
+        .expect("multi_motor_profile REG_BOARD_NAME registration failed");
+    for &j_off in &[REG_JOINT0_NAME, REG_JOINT1_NAME, REG_JOINT2_NAME, REG_JOINT3_NAME] {
+        map.add_register(RegEntry::rw(j_off, 12))
+            .expect("multi_motor_profile REG_JOINTx_NAME registration failed");
+    }
+    for &m_off in &[REG_MAG_SLOT0, REG_MAG_SLOT1, REG_MAG_SLOT2, REG_MAG_SLOT3] {
+        map.add_register(RegEntry::ro(m_off, 16))
+            .expect("multi_motor_profile REG_MAG_SLOT* registration failed");
+    }
+    map.add_register(RegEntry::rw(REG_SENSOR_LUT_CTRL, 1))
+        .expect("multi_motor_profile REG_SENSOR_LUT_CTRL registration failed");
+    map.add_register(RegEntry::ro(REG_SENSOR_LUT_FLAGS, 1))
+        .expect("multi_motor_profile REG_SENSOR_LUT_FLAGS registration failed");
+    map.add_register(RegEntry::ro(REG_SENSOR_LUT_LEN, 1))
+        .expect("multi_motor_profile REG_SENSOR_LUT_LEN registration failed");
+    map.add_register(RegEntry::rw(REG_SENSOR_LUT_INDEX, 1))
+        .expect("multi_motor_profile REG_SENSOR_LUT_INDEX registration failed");
+    map.add_register(RegEntry::rw(REG_SENSOR_LUT_RAW, 4))
+        .expect("multi_motor_profile REG_SENSOR_LUT_RAW registration failed");
+    map.add_register(RegEntry::rw(REG_SENSOR_LUT_MECH, 4))
+        .expect("multi_motor_profile REG_SENSOR_LUT_MECH registration failed");
+    map.add_register(RegEntry::ro(REG_RAW_ANGLE, 4))
+        .expect("multi_motor_profile REG_RAW_ANGLE registration failed");
+    map.add_register(RegEntry::rw(REG_REBOOT_APP, 1))
+        .expect("multi_motor_profile REG_REBOOT_APP registration failed");
+    map.add_register(RegEntry::rw(REG_I2C_PROXY_CMD, 1))
+        .expect("multi_motor_profile REG_I2C_PROXY_CMD registration failed");
+    map.add_register(RegEntry::ro(REG_I2C_PROXY_STATUS, 1))
+        .expect("multi_motor_profile REG_I2C_PROXY_STATUS registration failed");
+    map.add_register(RegEntry::rw(REG_I2C_PROXY_ADDR, 1))
+        .expect("multi_motor_profile REG_I2C_PROXY_ADDR registration failed");
+    map.add_register(RegEntry::rw(REG_I2C_PROXY_LEN, 1))
+        .expect("multi_motor_profile REG_I2C_PROXY_LEN registration failed");
+    map.add_register(RegEntry::rw(REG_I2C_PROXY_REG, 1))
+        .expect("multi_motor_profile REG_I2C_PROXY_REG registration failed");
+    map.add_register(RegEntry::rw(REG_I2C_PROXY_DATA, 8))
+        .expect("multi_motor_profile REG_I2C_PROXY_DATA registration failed");
     let _ = map.set(REG_SCHEMA_HASH, &SCHEMA_HASH.to_le_bytes());
     sync_rw_from_bridge_multi(map);
 }
@@ -1230,5 +1345,88 @@ mod tests {
         map.get(reg_offset(RegisterId::Sensor0SupportedMask), &mut m0)
             .unwrap();
         assert_eq!(u16::from_le_bytes(m0), 0x0015);
+    }
+
+    #[test]
+    fn enable_all_broadcasts_to_all_motors() {
+        let clock = NullClock;
+        let mut m0 = MotorConfig::new(&clock);
+        let mut m1 = MotorConfig::new(&clock);
+        m0.enabled = 1;
+        m1.enabled = 1;
+        let mut map = multi_motor_profile([m0, m1]);
+
+        // Select motor 1 and write EnableAll = 0; both motors must be disabled.
+        let sel_off = REG_MOTOR_SELECT.to_be_bytes();
+        map.write_phase(&[sel_off[0], sel_off[1], 0x01]).unwrap();
+        let en_all_off = reg_offset(RegisterId::EnableAll).to_be_bytes();
+        map.write_phase(&[en_all_off[0], en_all_off[1], 0x00])
+            .unwrap();
+        assert_eq!(map.handler().motors[0].enabled, 0);
+        assert_eq!(map.handler().motors[1].enabled, 0);
+
+        // Write EnableAll = 1; both motors must be enabled.
+        map.write_phase(&[en_all_off[0], en_all_off[1], 0x01])
+            .unwrap();
+        assert_eq!(map.handler().motors[0].enabled, 1);
+        assert_eq!(map.handler().motors[1].enabled, 1);
+    }
+
+    #[test]
+    fn reboot_app_register_is_mapped_at_0x03d0() {
+        assert_eq!(REG_REBOOT_APP, 0x03D0);
+        assert_eq!(CMD_REBOOT_APP, 0xA5);
+        let clock = NullClock;
+        let mut map = multi_motor_profile([MotorConfig::new(&clock), MotorConfig::new(&clock)]);
+        let off = REG_REBOOT_APP.to_be_bytes();
+        map.write_phase(&[off[0], off[1], CMD_REBOOT_APP]).unwrap();
+        let mut buf = [0u8; 1];
+        map.get(REG_REBOOT_APP, &mut buf).unwrap();
+        assert_eq!(buf[0], CMD_REBOOT_APP);
+    }
+
+    #[test]
+    fn i2c_proxy_registers_are_mapped_at_0x03d4() {
+        assert_eq!(REG_I2C_PROXY_CMD, 0x03D4);
+        assert_eq!(REG_I2C_PROXY_STATUS, 0x03D5);
+        assert_eq!(REG_I2C_PROXY_ADDR, 0x03D6);
+        assert_eq!(REG_I2C_PROXY_LEN, 0x03D7);
+        assert_eq!(REG_I2C_PROXY_REG, 0x03D8);
+        assert_eq!(REG_I2C_PROXY_DATA, 0x03DC);
+        let clock = NullClock;
+        let mut map = multi_motor_profile([MotorConfig::new(&clock), MotorConfig::new(&clock)]);
+
+        // Write RW fields
+        for (reg, val) in [
+            (REG_I2C_PROXY_ADDR, 0x35u8),
+            (REG_I2C_PROXY_LEN, 2u8),
+            (REG_I2C_PROXY_REG, 0x0Eu8),
+            (REG_I2C_PROXY_CMD, 1u8),
+        ] {
+            let off = reg.to_be_bytes();
+            map.write_phase(&[off[0], off[1], val]).unwrap();
+            let mut b = [0u8; 1];
+            map.get(reg, &mut b).unwrap();
+            assert_eq!(b[0], val);
+        }
+
+        // DATA is 8 bytes RW at 0x03DC..=0x03E3
+        let doff = REG_I2C_PROXY_DATA.to_be_bytes();
+        let payload = [0x11u8, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
+        let mut frame = [0u8; 10];
+        frame[0..2].copy_from_slice(&doff);
+        frame[2..10].copy_from_slice(&payload);
+        map.write_phase(&frame).unwrap();
+        let mut rb = [0u8; 8];
+        map.get(REG_I2C_PROXY_DATA, &mut rb).unwrap();
+        assert_eq!(rb, payload);
+
+        // STATUS is RO (host write rejected, firmware set succeeds)
+        let soff = REG_I2C_PROXY_STATUS.to_be_bytes();
+        assert!(map.write_phase(&[soff[0], soff[1], 0x04]).is_err());
+        map.set(REG_I2C_PROXY_STATUS, &[0x04]).unwrap();
+        let mut sb = [0u8; 1];
+        map.get(REG_I2C_PROXY_STATUS, &mut sb).unwrap();
+        assert_eq!(sb[0], 0x04);
     }
 }
