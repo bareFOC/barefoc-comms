@@ -5,7 +5,9 @@
 //! `barefoc-multibus` with host `cargo test` coverage.
 
 use barefoc_core::control_table::{
-    ControlTable, REG_SENSOR0_BUS_ADDR, REG_SENSOR0_TYPE, SCAN_SENSOR_SLOTS,
+    ControlTable, REG_SCAN_SENSOR0, REG_SCAN_SENSOR1, REG_SCAN_SENSOR2, REG_SCAN_SENSOR3,
+    REG_SCAN_SENSOR_COUNT, REG_SENSOR0_BUS_ADDR, REG_SENSOR0_TYPE, SCAN_SENSOR_RECORD_SIZE,
+    SCAN_SENSOR_SLOTS,
 };
 use barefoc_drivers::comms::registers::RegisterId;
 use barefoc_drivers::comms::RegisterBridge;
@@ -356,6 +358,59 @@ pub fn sync_read_only_registers_chunked(
     }
 }
 
+/// Extract the sensor-scan count and all 4 compact scan records from `table`.
+pub fn extract_scan_records(table: &ControlTable) -> (u8, [[u8; 4]; SCAN_SENSOR_SLOTS]) {
+    let count = table.read_u8(REG_SCAN_SENSOR_COUNT);
+    let mut recs = [[0u8; 4]; SCAN_SENSOR_SLOTS];
+    for (slot, &off) in [
+        REG_SCAN_SENSOR0,
+        REG_SCAN_SENSOR1,
+        REG_SCAN_SENSOR2,
+        REG_SCAN_SENSOR3,
+    ]
+    .iter()
+    .enumerate()
+    {
+        for b in 0..SCAN_SENSOR_RECORD_SIZE {
+            recs[slot][b] = table.read_u8(off + b);
+        }
+    }
+    (count, recs)
+}
+
+/// Returns `true` when staged LUT fields should be pushed into `RegMap`.
+#[inline]
+pub const fn should_sync_lut_staged(
+    lut_dirty: bool,
+    handler_rw_dirty: bool,
+    write_pending: bool,
+) -> bool {
+    (lut_dirty || handler_rw_dirty) && !write_pending
+}
+
+/// Read and encode a single register value from either the selected motor
+/// (`id <= 0x6C`) or motor 0 (board-global registers).
+pub fn read_ro_register_bytes(
+    id: RegisterId,
+    selected_motor: &impl RegisterBridge,
+    motor0: &impl RegisterBridge,
+) -> Option<([u8; 16], usize)> {
+    let res = if (id as u8) <= 0x6C {
+        selected_motor.read_reg(id)
+    } else {
+        motor0.read_reg(id)
+    };
+    let val = res.ok()?;
+    let mut buf = [0u8; 16];
+    let n = val.to_bytes(&mut buf).ok()?;
+    Some((buf, n))
+}
+
+/// Read the 4 per-slot sensor supported-mask words from `table`.
+pub fn seed_slot_supported_masks_from_table(table: &ControlTable) -> [u16; 4] {
+    core::array::from_fn(|i| table.sensor_supported_mask(i))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -396,5 +451,52 @@ mod tests {
         assert_eq!(sensor_slot_control_table_offset(OFF_T1), Some(REG_SENSOR0_TYPE + 0x20));
         assert_eq!(sensor_slot_control_table_offset(OFF_A2), Some(REG_SENSOR0_BUS_ADDR + 2));
         assert_eq!(sensor_slot_control_table_offset(0), None);
+    }
+
+    #[test]
+    fn extracts_scan_records_and_gates_lut_sync() {
+        let mut table = ControlTable::new();
+        table.write_u8(REG_SCAN_SENSOR_COUNT, 2);
+        table.write_u8(REG_SCAN_SENSOR0, 0x01);
+        table.write_u8(REG_SCAN_SENSOR0 + 1, 0x22);
+        table.write_u8(REG_SCAN_SENSOR3 + 2, 0xAB);
+        let (count, recs) = extract_scan_records(&table);
+        assert_eq!(count, 2);
+        assert_eq!(recs[0][0], 0x01);
+        assert_eq!(recs[0][1], 0x22);
+        assert_eq!(recs[3][2], 0xAB);
+
+        assert!(should_sync_lut_staged(true, false, false));
+        assert!(should_sync_lut_staged(false, true, false));
+        assert!(!should_sync_lut_staged(true, true, true));
+        assert!(!should_sync_lut_staged(false, false, false));
+
+        let masks = seed_slot_supported_masks_from_table(&table);
+        assert_eq!(masks.len(), 4);
+    }
+
+    #[test]
+    fn read_ro_register_bytes_routes_motor_vs_global() {
+        use barefoc_drivers::comms::registers::{RegisterError, RegisterValue};
+        struct FakeBridge(u8);
+        impl RegisterBridge for FakeBridge {
+            fn read_reg(&self, _id: RegisterId) -> Result<RegisterValue, RegisterError> {
+                Ok(RegisterValue::U8(self.0))
+            }
+            fn write_reg(
+                &mut self,
+                _id: RegisterId,
+                _value: RegisterValue,
+            ) -> Result<(), RegisterError> {
+                Ok(())
+            }
+        }
+        let sel = FakeBridge(7);
+        let m0 = FakeBridge(42);
+        let (b_sel, n_sel) = read_ro_register_bytes(RegisterId::Enable, &sel, &m0).unwrap();
+        assert_eq!(&b_sel[..n_sel], &[7]);
+        let (b_glob, n_glob) =
+            read_ro_register_bytes(RegisterId::ScanSensorCount, &sel, &m0).unwrap();
+        assert_eq!(&b_glob[..n_glob], &[42]);
     }
 }
