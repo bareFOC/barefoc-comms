@@ -5,10 +5,11 @@
 //! `barefoc-multibus` with host `cargo test` coverage.
 
 use barefoc_core::control_table::{
-    ControlTable, REG_SCAN_SENSOR0, REG_SCAN_SENSOR1, REG_SCAN_SENSOR2, REG_SCAN_SENSOR3,
-    REG_SCAN_SENSOR_COUNT, REG_SENSOR0_BUS_ADDR, REG_SENSOR0_TYPE, SCAN_SENSOR_RECORD_SIZE,
-    SCAN_SENSOR_SLOTS,
+    encode_slot_supported_mask, ControlTable, REG_SCAN_SENSOR0, REG_SCAN_SENSOR1, REG_SCAN_SENSOR2,
+    REG_SCAN_SENSOR3, REG_SCAN_SENSOR_COUNT, REG_SENSOR0_BUS_ADDR, REG_SENSOR0_TYPE,
+    SCAN_SENSOR_RECORD_SIZE, SCAN_SENSOR_SLOTS, SENSOR_MASK_LOCKED_BIT,
 };
+use barefoc_core::SENSOR_PROXY_MAX_LEN;
 use barefoc_drivers::comms::registers::RegisterId;
 use barefoc_drivers::comms::RegisterBridge;
 
@@ -22,7 +23,7 @@ use crate::profile::{
     REG_SENSOR_LUT_RAW, REG_SENSOR_MAP,
 };
 use crate::sensor_lut_bridge::SensorLutStaging;
-use crate::table::RegMap;
+use crate::table::{RegMap, WriteHookFn};
 
 /// Parse a null-terminated UTF-8 register write into a `&str` using `tmp` as
 /// scratch storage, and apply it to `table` according to `offset`.
@@ -411,6 +412,260 @@ pub fn seed_slot_supported_masks_from_table(table: &ControlTable) -> [u16; 4] {
     core::array::from_fn(|i| table.sensor_supported_mask(i))
 }
 
+/// Encode per-slot `(supported_mask, runtime_configurable)` descriptors into
+/// the 4-slot supported-mask array, returning `fallback` when `slots` is empty.
+///
+/// Unused slots above `slots.len()` default to [`SENSOR_MASK_LOCKED_BIT`].
+pub fn compute_slot_supported_masks(slots: &[(u16, bool)], fallback: [u16; 4]) -> [u16; 4] {
+    if slots.is_empty() {
+        return fallback;
+    }
+    let mut out = [SENSOR_MASK_LOCKED_BIT; 4];
+    for (dst, &(supported_mask, runtime_configurable)) in out.iter_mut().zip(slots.iter()) {
+        *dst = encode_slot_supported_mask(supported_mask, runtime_configurable);
+    }
+    out
+}
+
+/// Write-hook bundle for the extended MultiBus profile surface wired by
+/// [`register_extended_profile_hooks`].
+pub struct ExtendedProfileHooks<const N: usize, B: RegisterBridge> {
+    pub cmd_scan_sensors: WriteHookFn<MultiMotorState<N, B>>,
+    pub sensor_proxy_cmd: WriteHookFn<MultiMotorState<N, B>>,
+    pub sensor_lut_ctrl: WriteHookFn<MultiMotorState<N, B>>,
+    pub sensor_lut_index: WriteHookFn<MultiMotorState<N, B>>,
+    pub sensor_lut_raw: WriteHookFn<MultiMotorState<N, B>>,
+    pub sensor_lut_mech: WriteHookFn<MultiMotorState<N, B>>,
+    pub reboot_app: WriteHookFn<MultiMotorState<N, B>>,
+    pub i2c_proxy_cmd: WriteHookFn<MultiMotorState<N, B>>,
+    pub i2c_proxy_addr: WriteHookFn<MultiMotorState<N, B>>,
+    pub i2c_proxy_len: WriteHookFn<MultiMotorState<N, B>>,
+    pub i2c_proxy_reg: WriteHookFn<MultiMotorState<N, B>>,
+    pub i2c_proxy_data: WriteHookFn<MultiMotorState<N, B>>,
+    pub sensor_slot_config: WriteHookFn<MultiMotorState<N, B>>,
+    pub sensor_angle_planes: WriteHookFn<MultiMotorState<N, B>>,
+    pub name_write: WriteHookFn<MultiMotorState<N, B>>,
+}
+
+/// Attach all extended profile write hooks (scan, proxy, LUT, reboot-app,
+/// sensor slot config, angle planes, and board/joint names) onto `map` in place.
+///
+/// Marked `#[inline(never)]` to keep the caller's STM32H5 cold-boot stack frame
+/// bounded.
+#[inline(never)]
+pub fn register_extended_profile_hooks<
+    const N: usize,
+    B: RegisterBridge,
+    const CAP: usize,
+    const MAX_ENTRIES: usize,
+>(
+    map: &mut RegMap<MultiMotorState<N, B>, CAP, MAX_ENTRIES>,
+    hooks: &ExtendedProfileHooks<N, B>,
+) {
+    const OFF_CMD_SCAN: u16 = RegisterId::CmdScanSensors.aligned_offset();
+    const OFF_PROXY_CMD: u16 = RegisterId::SensorProxyCmd.aligned_offset();
+    const OFF_T0: u16 = RegisterId::Sensor0Type.aligned_offset();
+    const OFF_A0: u16 = RegisterId::Sensor0BusAddr.aligned_offset();
+
+    let _ = map.set_write_hook(OFF_CMD_SCAN, hooks.cmd_scan_sensors);
+    let _ = map.set_write_hook(OFF_PROXY_CMD, hooks.sensor_proxy_cmd);
+    let _ = map.set_write_hook(REG_SENSOR_LUT_CTRL, hooks.sensor_lut_ctrl);
+    let _ = map.set_write_hook(REG_SENSOR_LUT_INDEX, hooks.sensor_lut_index);
+    let _ = map.set_write_hook(REG_SENSOR_LUT_RAW, hooks.sensor_lut_raw);
+    let _ = map.set_write_hook(REG_SENSOR_LUT_MECH, hooks.sensor_lut_mech);
+    let _ = map.set_write_hook(REG_REBOOT_APP, hooks.reboot_app);
+    let _ = map.set_write_hook(REG_I2C_PROXY_CMD, hooks.i2c_proxy_cmd);
+    let _ = map.set_write_hook(REG_I2C_PROXY_ADDR, hooks.i2c_proxy_addr);
+    let _ = map.set_write_hook(REG_I2C_PROXY_LEN, hooks.i2c_proxy_len);
+    let _ = map.set_write_hook(REG_I2C_PROXY_REG, hooks.i2c_proxy_reg);
+    let _ = map.set_write_hook(REG_I2C_PROXY_DATA, hooks.i2c_proxy_data);
+    for i in 0..4usize {
+        let _ = map.set_write_hook(OFF_T0 + (i as u16) * 4, hooks.sensor_slot_config);
+        let _ = map.set_write_hook(OFF_A0 + (i as u16) * 4, hooks.sensor_slot_config);
+    }
+    let _ = map.set_write_hook(REG_SENSOR_ANGLE_PLANES, hooks.sensor_angle_planes);
+    let _ = map.set_write_hook(REG_BOARD_NAME, hooks.name_write);
+    for &j_off in &[
+        REG_JOINT0_NAME,
+        REG_JOINT1_NAME,
+        REG_JOINT2_NAME,
+        REG_JOINT3_NAME,
+    ] {
+        let _ = map.set_write_hook(j_off, hooks.name_write);
+    }
+}
+
+/// Pending synchronization flags consumed at the start of a telemetry sync pass.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SyncDirtyFlags {
+    pub rw_dirty: bool,
+    pub scan_dirty: bool,
+    pub proxy_dirty: bool,
+    pub write_pending: bool,
+}
+
+/// Snapshot of staged `SensorLut1D` metadata and unlinearized raw angle for the
+/// currently selected motor.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LutMetadataSnapshot {
+    pub flags: u8,
+    pub len: u8,
+    pub staged_index: u8,
+    pub staged_raw: f32,
+    pub staged_mech: f32,
+    pub staged_dirty: bool,
+    pub raw_angle: f32,
+}
+
+/// Narrow `#![no_std]` host abstraction supplying snapshots and field-level
+/// motor sync to [`sync_telemetry_all_chunked`] without exposing platform locks
+/// (`BASEPRI=0x10`), Embassy types, or concrete servo-state wrappers.
+pub trait TargetSyncHost<B: RegisterBridge> {
+    /// Take and clear `rw_dirty`, `scan_dirty`, and `proxy_dirty`, and read the
+    /// current `write_pending` state.
+    fn take_dirty_flags(&mut self) -> SyncDirtyFlags;
+
+    /// Re-mark the RW block as dirty when an RW sync is deferred because a host
+    /// write frame is still pending.
+    fn remark_rw_dirty(&mut self);
+
+    /// Read the current coupling mask and 4-byte sensor map.
+    fn coupling_and_sensor_map(&self) -> (u8, [u8; 4]);
+
+    /// Snapshot the current HIL timing, raw angle, and phase current telemetry.
+    fn hil_telemetry(&self) -> HilTelemetrySnapshot;
+
+    /// Copy motor `idx` (`0..N`) into `dst`. When `copy_rw` is `true`, copy all
+    /// RW and RO fields; otherwise copy RO fields only so pending host writes
+    /// are preserved.
+    fn copy_motor_into(&self, idx: usize, dst: &mut B, copy_rw: bool);
+
+    /// Return the `CalibCommand` byte for motor `idx` (`0..N`).
+    fn calib_cmd_for_motor(&self, idx: usize) -> u8;
+
+    /// Return the four `[Bx, By, Bz, |B|]` magnetic flux slots.
+    fn mag_slots(&self) -> [[f32; 4]; 4];
+
+    /// Read sensor scan results `(count, records)` when `scan_dirty` is set.
+    fn read_scan_results(&self) -> (u8, [[u8; 4]; SCAN_SENSOR_SLOTS]);
+
+    /// Read sensor proxy response `(data, status)` when `proxy_dirty` is set.
+    fn read_proxy_results(&self) -> ([u8; SENSOR_PROXY_MAX_LEN], u8);
+
+    /// Read and clear `staged_dirty` for the LUT metadata of selected motor `sel`.
+    fn take_lut_metadata(&mut self, sel: usize) -> LutMetadataSnapshot;
+
+    /// Read and encode a single read-only `RegisterId` for selected motor `sel`
+    /// (board-global registers route to motor 0).
+    fn read_ro_register(&self, id: RegisterId, sel: usize) -> Option<([u8; 16], usize)>;
+}
+
+/// Orchestrate a full chunked telemetry sync into `RegMap` in order:
+/// 1. Read dirty flags, coupling/sensor-map, and HIL telemetry snapshots.
+/// 2. Read `(live_selected, handler_rw_dirty)` from `map`.
+/// 3. Copy each motor slot `0..N` (full copy when `rw_dirty && !write_pending`,
+///    otherwise RO-only copy).
+/// 4. If `(rw_dirty || handler_rw_dirty) && !write_pending`, run
+///    [`sync_rw_block`]; else if `rw_dirty && write_pending`, call
+///    [`TargetSyncHost::remark_rw_dirty`].
+/// 5. Run [`sync_hil_telemetry_chunked`].
+/// 6. Run [`sync_mag_slots_chunked`].
+/// 7. If `scan_dirty`, run [`sync_scan_results`].
+/// 8. If `proxy_dirty`, run [`sync_proxy_results`].
+/// 9. Take LUT metadata for selected motor and run [`sync_lut_metadata`]
+///    (gated by [`should_sync_lut_staged`]).
+/// 10. Run [`sync_read_only_registers_chunked`] through `with_map(true, ...)`
+///     so hosts can skip RO writes when a bus address match is pending.
+///
+/// Each chunk yields between separate `with_map` calls so high-priority bus
+/// interrupts are never starved.
+pub fn sync_telemetry_all_chunked<
+    const N: usize,
+    B: RegisterBridge,
+    const CAP: usize,
+    const MAX_ENTRIES: usize,
+    H: TargetSyncHost<B>,
+>(
+    host: &mut H,
+    mut with_map: impl FnMut(
+        bool,
+        &mut dyn FnMut(&mut RegMap<MultiMotorState<N, B>, CAP, MAX_ENTRIES>),
+    ),
+) {
+    let flags = host.take_dirty_flags();
+    let (dc_coupling, dc_smap) = host.coupling_and_sensor_map();
+    let hil = host.hil_telemetry();
+
+    let mut live_selected = 0u8;
+    let mut handler_rw_dirty = false;
+    with_map(false, &mut |map| {
+        live_selected = map.handler().selected();
+        handler_rw_dirty = map.handler().rw_dirty;
+    });
+
+    let copy_rw = flags.rw_dirty && !flags.write_pending;
+    for i in 0..N {
+        with_map(false, &mut |map| {
+            let dst = &mut map.handler().motors[i];
+            host.copy_motor_into(i, dst, copy_rw);
+        });
+    }
+
+    if (flags.rw_dirty || handler_rw_dirty) && !flags.write_pending {
+        with_map(false, &mut |map| {
+            let calib_cmd = if flags.rw_dirty {
+                let sel = (map.handler().selected() as usize).min(N.saturating_sub(1));
+                Some(host.calib_cmd_for_motor(sel))
+            } else {
+                None
+            };
+            sync_rw_block(map, dc_coupling, &dc_smap, calib_cmd);
+        });
+    } else if flags.rw_dirty && flags.write_pending {
+        host.remark_rw_dirty();
+    }
+
+    sync_hil_telemetry_chunked(&hil, |f| with_map(false, f));
+
+    let mags = host.mag_slots();
+    sync_mag_slots_chunked(&mags, |f| with_map(false, f));
+
+    if flags.scan_dirty {
+        let (count, records) = host.read_scan_results();
+        with_map(false, &mut |map| {
+            sync_scan_results(map, count, &records);
+        });
+    }
+
+    if flags.proxy_dirty {
+        let (data, status) = host.read_proxy_results();
+        with_map(false, &mut |map| {
+            sync_proxy_results(map, &data, status);
+        });
+    }
+
+    let sel = (live_selected as usize).min(N.saturating_sub(1));
+    let lut = host.take_lut_metadata(sel);
+    let staged = if should_sync_lut_staged(lut.staged_dirty, handler_rw_dirty, flags.write_pending)
+    {
+        Some((lut.staged_index, lut.staged_raw, lut.staged_mech))
+    } else {
+        None
+    };
+    with_map(false, &mut |map| {
+        sync_lut_metadata(map, lut.flags, lut.len, lut.raw_angle, staged);
+    });
+
+    sync_read_only_registers_chunked(
+        |id| host.read_ro_register(id, sel),
+        |offset, bytes| {
+            with_map(true, &mut |map| {
+                let _ = map.set(offset, bytes);
+            });
+        },
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -498,5 +753,345 @@ mod tests {
         let (b_glob, n_glob) =
             read_ro_register_bytes(RegisterId::ScanSensorCount, &sel, &m0).unwrap();
         assert_eq!(&b_glob[..n_glob], &[42]);
+    }
+
+    #[test]
+    fn compute_slot_supported_masks_handles_empty_and_partial() {
+        let fallback = [1, 2, 3, 4];
+        assert_eq!(compute_slot_supported_masks(&[], fallback), fallback);
+
+        let masks = compute_slot_supported_masks(&[(0x0003, true), (0x0005, false)], fallback);
+        assert_eq!(masks[0], encode_slot_supported_mask(0x0003, true));
+        assert_eq!(masks[1], encode_slot_supported_mask(0x0005, false));
+        assert_eq!(masks[2], SENSOR_MASK_LOCKED_BIT);
+        assert_eq!(masks[3], SENSOR_MASK_LOCKED_BIT);
+    }
+
+    mod sync_all_tests {
+        use super::*;
+        use crate::profile::multi_motor_profile_into;
+        use barefoc_drivers::comms::registers::{RegisterError, RegisterValue};
+        use std::cell::RefCell;
+        use std::vec::Vec;
+
+        #[derive(Clone, Copy, Default)]
+        struct TestBridge {
+            rw_val: u8,
+            ro_val: u8,
+        }
+
+        impl RegisterBridge for TestBridge {
+            fn read_reg(&self, id: RegisterId) -> Result<RegisterValue, RegisterError> {
+                match id {
+                    RegisterId::Enable => Ok(RegisterValue::U8(self.rw_val)),
+                    other if other.is_read_only() && other.expected_size() == 1 => {
+                        Ok(RegisterValue::U8(self.ro_val))
+                    }
+                    other => Err(RegisterError::UnknownRegister(other as u8)),
+                }
+            }
+            fn write_reg(
+                &mut self,
+                id: RegisterId,
+                value: RegisterValue,
+            ) -> Result<(), RegisterError> {
+                if id == RegisterId::Enable {
+                    if let RegisterValue::U8(v) = value {
+                        self.rw_val = v;
+                    }
+                }
+                Ok(())
+            }
+        }
+
+        struct FakeSyncHost<'a> {
+            flags: SyncDirtyFlags,
+            remarked_rw_dirty: bool,
+            coupling: u8,
+            smap: [u8; 4],
+            hil: HilTelemetrySnapshot,
+            motors: [TestBridge; 2],
+            calib_cmds: [u8; 2],
+            mags: [[f32; 4]; 4],
+            scan_count: u8,
+            scan_records: [[u8; 4]; SCAN_SENSOR_SLOTS],
+            proxy_data: [u8; SENSOR_PROXY_MAX_LEN],
+            proxy_status: u8,
+            lut: LutMetadataSnapshot,
+            copy_rw_calls: &'a RefCell<Vec<(usize, bool)>>,
+            events: &'a RefCell<Vec<&'static str>>,
+            scan_called: &'a RefCell<bool>,
+            proxy_called: &'a RefCell<bool>,
+        }
+
+        impl TargetSyncHost<TestBridge> for FakeSyncHost<'_> {
+            fn take_dirty_flags(&mut self) -> SyncDirtyFlags {
+                self.events.borrow_mut().push("take_dirty_flags");
+                let out = self.flags;
+                self.flags.rw_dirty = false;
+                self.flags.scan_dirty = false;
+                self.flags.proxy_dirty = false;
+                out
+            }
+
+            fn remark_rw_dirty(&mut self) {
+                self.events.borrow_mut().push("remark_rw_dirty");
+                self.remarked_rw_dirty = true;
+                self.flags.rw_dirty = true;
+            }
+
+            fn coupling_and_sensor_map(&self) -> (u8, [u8; 4]) {
+                self.events.borrow_mut().push("coupling_and_sensor_map");
+                (self.coupling, self.smap)
+            }
+
+            fn hil_telemetry(&self) -> HilTelemetrySnapshot {
+                self.events.borrow_mut().push("hil_telemetry");
+                self.hil
+            }
+
+            fn copy_motor_into(&self, idx: usize, dst: &mut TestBridge, copy_rw: bool) {
+                self.copy_rw_calls.borrow_mut().push((idx, copy_rw));
+                self.events.borrow_mut().push("copy_motor_into");
+                dst.ro_val = self.motors[idx].ro_val;
+                if copy_rw {
+                    dst.rw_val = self.motors[idx].rw_val;
+                }
+            }
+
+            fn calib_cmd_for_motor(&self, idx: usize) -> u8 {
+                self.events.borrow_mut().push("calib_cmd_for_motor");
+                self.calib_cmds[idx]
+            }
+
+            fn mag_slots(&self) -> [[f32; 4]; 4] {
+                self.events.borrow_mut().push("mag_slots");
+                self.mags
+            }
+
+            fn read_scan_results(&self) -> (u8, [[u8; 4]; SCAN_SENSOR_SLOTS]) {
+                *self.scan_called.borrow_mut() = true;
+                self.events.borrow_mut().push("read_scan_results");
+                (self.scan_count, self.scan_records)
+            }
+
+            fn read_proxy_results(&self) -> ([u8; SENSOR_PROXY_MAX_LEN], u8) {
+                *self.proxy_called.borrow_mut() = true;
+                self.events.borrow_mut().push("read_proxy_results");
+                (self.proxy_data, self.proxy_status)
+            }
+
+            fn take_lut_metadata(&mut self, _sel: usize) -> LutMetadataSnapshot {
+                self.events.borrow_mut().push("take_lut_metadata");
+                let out = self.lut;
+                self.lut.staged_dirty = false;
+                out
+            }
+
+            fn read_ro_register(&self, id: RegisterId, sel: usize) -> Option<([u8; 16], usize)> {
+                read_ro_register_bytes(id, &self.motors[sel], &self.motors[0])
+            }
+        }
+
+        fn make_test_map() -> RegMap<MultiMotorState<2, TestBridge>, 1008, 228> {
+            let mut map = RegMap::new(MultiMotorState::new([
+                TestBridge { rw_val: 9, ro_val: 0 },
+                TestBridge { rw_val: 8, ro_val: 0 },
+            ]));
+            multi_motor_profile_into(
+                &mut map,
+                [
+                    TestBridge { rw_val: 9, ro_val: 0 },
+                    TestBridge { rw_val: 8, ro_val: 0 },
+                ],
+            );
+            let _ = map.set(REG_COUPLING_MASK_OFFSET, &[0x11]);
+            let _ = map.set(REG_SENSOR_MAP, &[9, 9, 9, 9]);
+            let _ = map.set(RegisterId::CalibCommand.aligned_offset(), &[0x55]);
+            let _ = map.set(REG_SENSOR_LUT_INDEX, &[0x03]);
+            let _ = map.set(REG_SENSOR_LUT_RAW, &1.25f32.to_le_bytes());
+            let _ = map.set(REG_SENSOR_LUT_MECH, &2.5f32.to_le_bytes());
+            let _ = map.set(REG_I2C_PROXY_STATUS, &[0xEE]);
+            let _ = map.set(RegisterId::ScanSensorCount.aligned_offset(), &[0x07]);
+            map
+        }
+
+        #[test]
+        fn rw_sync_defers_and_remarks_dirty_when_write_pending() {
+            let mut map = make_test_map();
+            let copy_rw_calls = RefCell::new(Vec::new());
+            let events = RefCell::new(Vec::new());
+            let scan_called = RefCell::new(false);
+            let proxy_called = RefCell::new(false);
+            let mut host = FakeSyncHost {
+                flags: SyncDirtyFlags {
+                    rw_dirty: true,
+                    scan_dirty: false,
+                    proxy_dirty: false,
+                    write_pending: true,
+                },
+                remarked_rw_dirty: false,
+                coupling: 0x05,
+                smap: [1, 2, 3, 4],
+                hil: HilTelemetrySnapshot::default(),
+                motors: [
+                    TestBridge { rw_val: 1, ro_val: 11 },
+                    TestBridge { rw_val: 2, ro_val: 22 },
+                ],
+                calib_cmds: [0xAA, 0xBB],
+                mags: [[0.0; 4]; 4],
+                scan_count: 1,
+                scan_records: [[0; 4]; SCAN_SENSOR_SLOTS],
+                proxy_data: [0; SENSOR_PROXY_MAX_LEN],
+                proxy_status: 2,
+                lut: LutMetadataSnapshot {
+                    flags: 0x01,
+                    len: 4,
+                    staged_index: 9,
+                    staged_raw: 7.0,
+                    staged_mech: 8.0,
+                    staged_dirty: true,
+                    raw_angle: 3.14,
+                },
+                copy_rw_calls: &copy_rw_calls,
+                events: &events,
+                scan_called: &scan_called,
+                proxy_called: &proxy_called,
+            };
+
+            sync_telemetry_all_chunked(&mut host, |_is_ro, f| f(&mut map));
+
+            assert!(host.remarked_rw_dirty);
+            assert!(host.flags.rw_dirty);
+            assert_eq!(*copy_rw_calls.borrow(), vec![(0, false), (1, false)]);
+            assert_eq!(map.handler().motors[0].rw_val, 9);
+            assert_eq!(map.handler().motors[0].ro_val, 11);
+            assert_eq!(map.handler().motors[1].rw_val, 8);
+            assert_eq!(map.handler().motors[1].ro_val, 22);
+
+            let mut buf = [0u8; 4];
+            map.get(REG_COUPLING_MASK_OFFSET, &mut buf[..1]).unwrap();
+            assert_eq!(buf[0], 0x11);
+            map.get(REG_SENSOR_MAP, &mut buf).unwrap();
+            assert_eq!(buf, [9, 9, 9, 9]);
+            map.get(RegisterId::CalibCommand.aligned_offset(), &mut buf[..1]).unwrap();
+            assert_eq!(buf[0], 0x55);
+            // Staged LUT fields remain untouched while write_pending is true.
+            map.get(REG_SENSOR_LUT_INDEX, &mut buf[..1]).unwrap();
+            assert_eq!(buf[0], 0x03);
+            map.get(REG_SENSOR_LUT_FLAGS, &mut buf[..1]).unwrap();
+            assert_eq!(buf[0], 0x01);
+            assert!(!*scan_called.borrow());
+            assert!(!*proxy_called.borrow());
+        }
+
+        #[test]
+        fn full_chunked_sync_order_and_dirty_gating() {
+            let mut map = make_test_map();
+            let copy_rw_calls = RefCell::new(Vec::new());
+            let events = RefCell::new(Vec::new());
+            let scan_called = RefCell::new(false);
+            let proxy_called = RefCell::new(false);
+            let map_yields = RefCell::new(0usize);
+            let ro_yields = RefCell::new(0usize);
+            let mut proxy_data = [0u8; SENSOR_PROXY_MAX_LEN];
+            proxy_data[..8].copy_from_slice(&[10, 11, 12, 13, 14, 15, 16, 17]);
+
+            let mut host = FakeSyncHost {
+                flags: SyncDirtyFlags {
+                    rw_dirty: true,
+                    scan_dirty: true,
+                    proxy_dirty: true,
+                    write_pending: false,
+                },
+                remarked_rw_dirty: false,
+                coupling: 0x03,
+                smap: [0, 1, 2, 3],
+                hil: HilTelemetrySnapshot {
+                    sample_ts_us: 12345,
+                    sample_loop_us: 67,
+                    raw_sensor_angle: 1.5,
+                    phase_current_a: 0.1,
+                    phase_current_b: 0.2,
+                    phase_current_c: -0.3,
+                },
+                motors: [
+                    TestBridge { rw_val: 1, ro_val: 33 },
+                    TestBridge { rw_val: 2, ro_val: 44 },
+                ],
+                calib_cmds: [0x0C, 0x0D],
+                mags: [[1.0, 2.0, 3.0, 3.74]; 4],
+                scan_count: 2,
+                scan_records: [[1, 2, 3, 4], [5, 6, 7, 8], [0; 4], [0; 4]],
+                proxy_data,
+                proxy_status: 0,
+                lut: LutMetadataSnapshot {
+                    flags: 0x03,
+                    len: 5,
+                    staged_index: 2,
+                    staged_raw: 0.5,
+                    staged_mech: 0.75,
+                    staged_dirty: true,
+                    raw_angle: 2.25,
+                },
+                copy_rw_calls: &copy_rw_calls,
+                events: &events,
+                scan_called: &scan_called,
+                proxy_called: &proxy_called,
+            };
+
+            sync_telemetry_all_chunked(&mut host, |is_ro, f| {
+                if is_ro {
+                    *ro_yields.borrow_mut() += 1;
+                } else {
+                    *map_yields.borrow_mut() += 1;
+                }
+                f(&mut map);
+            });
+
+            assert!(!host.remarked_rw_dirty);
+            assert!(*scan_called.borrow());
+            assert!(*proxy_called.borrow());
+            assert_eq!(*copy_rw_calls.borrow(), vec![(0, true), (1, true)]);
+            assert_eq!(
+                *events.borrow(),
+                vec![
+                    "take_dirty_flags",
+                    "coupling_and_sensor_map",
+                    "hil_telemetry",
+                    "copy_motor_into",
+                    "copy_motor_into",
+                    "calib_cmd_for_motor",
+                    "mag_slots",
+                    "read_scan_results",
+                    "read_proxy_results",
+                    "take_lut_metadata",
+                ]
+            );
+            // 1 live_sel + 2 motor copies + 1 rw_block + 6 hil + 4 mags + 1 scan + 1 proxy + 1 lut = 17
+            assert_eq!(*map_yields.borrow(), 17);
+            assert!(*ro_yields.borrow() > 0);
+
+            let mut buf = [0u8; 8];
+            map.get(REG_COUPLING_MASK_OFFSET, &mut buf[..1]).unwrap();
+            assert_eq!(buf[0], 0x03);
+            map.get(REG_SENSOR_MAP, &mut buf[..4]).unwrap();
+            assert_eq!(&buf[..4], &[0, 1, 2, 3]);
+            map.get(RegisterId::CalibCommand.aligned_offset(), &mut buf[..1]).unwrap();
+            assert_eq!(buf[0], 0x0C);
+            map.get(RegisterId::ScanSensor0.aligned_offset(), &mut buf[..4]).unwrap();
+            assert_eq!(&buf[..4], &[1, 2, 3, 4]);
+            map.get(RegisterId::ScanSensorCount.aligned_offset(), &mut buf[..1]).unwrap();
+            // Step 10 (sync_read_only_registers_chunked) refreshes 1-byte RO registers from motor 0.
+            assert_eq!(buf[0], 33);
+            map.get(REG_I2C_PROXY_STATUS, &mut buf[..1]).unwrap();
+            assert_eq!(buf[0], 0);
+            map.get(REG_I2C_PROXY_DATA, &mut buf).unwrap();
+            assert_eq!(buf, [10, 11, 12, 13, 14, 15, 16, 17]);
+            map.get(REG_SENSOR_LUT_INDEX, &mut buf[..1]).unwrap();
+            assert_eq!(buf[0], 2);
+            map.get(REG_SENSOR_LUT_LEN, &mut buf[..1]).unwrap();
+            assert_eq!(buf[0], 5);
+        }
     }
 }
