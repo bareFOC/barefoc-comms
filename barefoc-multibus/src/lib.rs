@@ -50,6 +50,8 @@
 extern crate std;
 
 #[cfg(feature = "simplefoc-profile")]
+pub mod hooks;
+#[cfg(feature = "simplefoc-profile")]
 pub mod profile;
 #[cfg(feature = "simplefoc-profile")]
 pub mod proxy_bridge;
