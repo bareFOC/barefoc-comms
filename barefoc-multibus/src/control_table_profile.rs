@@ -183,9 +183,10 @@ fn adrc_hook<S, B>(ctx: &mut ControlTableContext<S, B>, offset: u16, bytes: &[u8
 
 /// Build a MultiBus [`RegMap`] from a [`ControlTableContext`].
 ///
-/// The bank extends to [`CONTROL_TABLE_EXTENDED_SIZE`] (`0x2A8`) so the
-/// per-joint outer-controller/ADRC registers (`0x264..0x2A8`) are served
-/// alongside the 512-byte table; descriptor capacity covers them.
+/// The bank extends to [`CONTROL_TABLE_EXTENDED_SIZE`] (`0x340`) so the
+/// per-joint outer-controller/ADRC registers (`0x264..0x2A8`), HIL/aux
+/// telemetry, and relocated non-overlapping registers (`0x304..0x340`) are
+/// served alongside the 512-byte table; descriptor capacity covers them.
 pub fn control_table_profile<S: ConfigStorage, B: BootloaderHandoff>(
     ctx: ControlTableContext<S, B>,
 ) -> RegMap<ControlTableContext<S, B>, CONTROL_TABLE_EXTENDED_SIZE, 160> {
@@ -269,7 +270,7 @@ pub fn control_table_profile<S: ConfigStorage, B: BootloaderHandoff>(
         save_hook::<S, B>,
     ));
 
-    // Calibration command hook (0xB0)
+    // Calibration command hook (0x1D7)
     let _ = map.add_register(RegEntry::rw_hooked(
         REG_CALIB_CMD as u16,
         1,
