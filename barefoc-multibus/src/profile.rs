@@ -107,6 +107,16 @@ pub const REG_I2C_PROXY_LEN: u16 = 0x03D7;
 pub const REG_I2C_PROXY_REG: u16 = 0x03D8;
 pub const REG_I2C_PROXY_DATA: u16 = 0x03DC;
 
+/// Pinned `u8` RW self-clearing command register to zero the selected motor (`REG_MOTOR_SELECT`).
+///
+/// - `0` (`CMD_SET_ZERO_NONE`): idle / no-op.
+/// - `1` (`CMD_SET_ZERO_MANUAL`): manual zero ("Set Zero Here") — captures current linearized
+///   angle (after `SensorLut1D`, before `zero_offset`) into `zero_offset`, shifting valid soft
+///   limits by `old_zero - new_zero`.
+/// - `2` (`CMD_SET_ZERO_MIDPOINT`): midpoint zero ("Center Between Limits") — advances
+///   `zero_offset` by `(min + max) * 0.5` and re-centers valid soft limits to `[-half, +half]`.
+pub const REG_SET_ZERO_CMD: u16 = 0x03E4;
+
 /// Compile-time FNV-1a hash of the MultiBus register layout (`RegisterId::ALL` offsets/sizes
 /// plus pinned extension offsets). Host scripts check [`REG_SCHEMA_HASH`] at startup.
 pub const SCHEMA_HASH: u32 = {
@@ -398,6 +408,22 @@ pub fn sensor_map_hook<const N: usize, B: RegisterBridge>(
     HookResult::Applied
 }
 
+/// Default write hook for [`REG_SET_ZERO_CMD`] (`0x03E4`) in multi-motor profiles.
+///
+/// Self-clears non-zero command bytes; board runners override this via
+/// `ExtendedProfileHooks::set_zero_cmd` to queue the command for the motor loop.
+pub fn set_zero_cmd_hook<const N: usize, B: RegisterBridge>(
+    _ctx: &mut MultiMotorState<N, B>,
+    _offset: u16,
+    bytes: &[u8],
+) -> HookResult {
+    if bytes.first().copied().unwrap_or(0) != 0 {
+        HookResult::SelfClear
+    } else {
+        HookResult::Applied
+    }
+}
+
 /// Register a custom save configuration hook on `REG_SAVE_CONFIG`.
 pub fn register_save_config_hook<CTX, const CAP: usize, const MAX: usize>(
     map: &mut RegMap<CTX, CAP, MAX>,
@@ -456,6 +482,13 @@ pub fn multi_motor_profile_into<const N: usize, B: RegisterBridge>(
 fn fill_multi_motor_profile<const N: usize, B: RegisterBridge>(
     map: &mut RegMap<MultiMotorState<N, B>, 1008, 228>,
 ) {
+    #[inline(never)]
+    fn add<const N: usize, B: RegisterBridge>(
+        map: &mut RegMap<MultiMotorState<N, B>, 1008, 228>,
+        entry: RegEntry<MultiMotorState<N, B>>,
+    ) {
+        map.add_register(entry).expect("reg_map");
+    }
     for id in RegisterId::ALL {
         if id == RegisterId::Position {
             continue;
@@ -464,77 +497,62 @@ fn fill_multi_motor_profile<const N: usize, B: RegisterBridge>(
         let width = id.expected_size() as u8;
         if offset == REG_MOTOR_SELECT {
             let hook: crate::table::WriteHookFn<MultiMotorState<N, B>> = motor_select_hook::<N, B>;
-            map.add_register(RegEntry::rw_hooked(offset, 1, hook))
-                .expect("multi_motor_profile REG_MOTOR_SELECT registration failed");
+            add(map, RegEntry::rw_hooked(offset, 1, hook));
         } else if (id as u8) <= 0x6C {
             if id.is_read_only() {
-                map.add_register(RegEntry::ro(offset, width))
-                    .expect("multi_motor_profile motor RO register overlap or capacity exceeded");
+                add(map, RegEntry::ro(offset, width));
             } else {
                 let hook: crate::table::WriteHookFn<MultiMotorState<N, B>> = multi_motor_sf_hook::<N, B>;
-                map.add_register(RegEntry::rw_hooked(offset, width, hook))
-                    .expect("multi_motor_profile motor RW register overlap or capacity exceeded");
+                add(map, RegEntry::rw_hooked(offset, width, hook));
             }
         } else if id.is_read_only() {
-            map.add_register(RegEntry::ro(offset, width))
-                .expect("multi_motor_profile global RO register overlap or capacity exceeded");
+            add(map, RegEntry::ro(offset, width));
         } else {
             let hook: crate::table::WriteHookFn<MultiMotorState<N, B>> = multi_global_sf_hook::<N, B>;
-            map.add_register(RegEntry::rw_hooked(offset, width, hook))
-                .expect("multi_motor_profile global RW register overlap or capacity exceeded");
+            add(map, RegEntry::rw_hooked(offset, width, hook));
         }
     }
-    let save_hook: crate::table::WriteHookFn<MultiMotorState<N, B>> = multi_motor_save_config_hook::<N, B>;
-    map.add_register(RegEntry::rw_hooked(REG_SAVE_CONFIG, 1, save_hook))
-        .expect("multi_motor_profile REG_SAVE_CONFIG registration failed");
-    let cmask_hook: crate::table::WriteHookFn<MultiMotorState<N, B>> = coupling_mask_hook::<N, B>;
-    map.add_register(RegEntry::rw_hooked(REG_COUPLING_MASK_OFFSET, 1, cmask_hook))
-        .expect("multi_motor_profile REG_COUPLING_MASK registration failed");
-    let smap_hook: crate::table::WriteHookFn<MultiMotorState<N, B>> = sensor_map_hook::<N, B>;
-    map.add_register(RegEntry::rw_hooked(REG_SENSOR_MAP, 4, smap_hook))
-        .expect("multi_motor_profile REG_SENSOR_MAP registration failed");
-    map.add_register(RegEntry::rw(REG_SENSOR_ANGLE_PLANES, 4))
-        .expect("multi_motor_profile REG_SENSOR_ANGLE_PLANES registration failed");
-    map.add_register(RegEntry::ro(REG_SCHEMA_HASH, 4))
-        .expect("multi_motor_profile REG_SCHEMA_HASH registration failed");
-    map.add_register(RegEntry::rw(REG_BOARD_NAME, 16))
-        .expect("multi_motor_profile REG_BOARD_NAME registration failed");
-    for &j_off in &[REG_JOINT0_NAME, REG_JOINT1_NAME, REG_JOINT2_NAME, REG_JOINT3_NAME] {
-        map.add_register(RegEntry::rw(j_off, 12))
-            .expect("multi_motor_profile REG_JOINTx_NAME registration failed");
+    for &(off, width, hook) in &[
+        (REG_SAVE_CONFIG, 1u8, multi_motor_save_config_hook::<N, B> as crate::table::WriteHookFn<MultiMotorState<N, B>>),
+        (REG_COUPLING_MASK_OFFSET, 1, coupling_mask_hook::<N, B>),
+        (REG_SENSOR_MAP, 4, sensor_map_hook::<N, B>),
+        (REG_SET_ZERO_CMD, 1, set_zero_cmd_hook::<N, B>),
+    ] {
+        add(map, RegEntry::rw_hooked(off, width, hook));
     }
-    for &m_off in &[REG_MAG_SLOT0, REG_MAG_SLOT1, REG_MAG_SLOT2, REG_MAG_SLOT3] {
-        map.add_register(RegEntry::ro(m_off, 16))
-            .expect("multi_motor_profile REG_MAG_SLOT* registration failed");
+    for &(off, width) in &[
+        (REG_SENSOR_ANGLE_PLANES, 4u8),
+        (REG_BOARD_NAME, 16),
+        (REG_JOINT0_NAME, 12),
+        (REG_JOINT1_NAME, 12),
+        (REG_JOINT2_NAME, 12),
+        (REG_JOINT3_NAME, 12),
+        (REG_SENSOR_LUT_CTRL, 1),
+        (REG_SENSOR_LUT_INDEX, 1),
+        (REG_SENSOR_LUT_RAW, 4),
+        (REG_SENSOR_LUT_MECH, 4),
+        (REG_REBOOT_APP, 1),
+        (REG_I2C_PROXY_CMD, 1),
+        (REG_I2C_PROXY_ADDR, 1),
+        (REG_I2C_PROXY_LEN, 1),
+        (REG_I2C_PROXY_REG, 1),
+        (REG_I2C_PROXY_DATA, 8),
+    ] {
+        add(map, RegEntry::rw(off, width));
     }
-    map.add_register(RegEntry::rw(REG_SENSOR_LUT_CTRL, 1))
-        .expect("multi_motor_profile REG_SENSOR_LUT_CTRL registration failed");
-    map.add_register(RegEntry::ro(REG_SENSOR_LUT_FLAGS, 1))
-        .expect("multi_motor_profile REG_SENSOR_LUT_FLAGS registration failed");
-    map.add_register(RegEntry::ro(REG_SENSOR_LUT_LEN, 1))
-        .expect("multi_motor_profile REG_SENSOR_LUT_LEN registration failed");
-    map.add_register(RegEntry::rw(REG_SENSOR_LUT_INDEX, 1))
-        .expect("multi_motor_profile REG_SENSOR_LUT_INDEX registration failed");
-    map.add_register(RegEntry::rw(REG_SENSOR_LUT_RAW, 4))
-        .expect("multi_motor_profile REG_SENSOR_LUT_RAW registration failed");
-    map.add_register(RegEntry::rw(REG_SENSOR_LUT_MECH, 4))
-        .expect("multi_motor_profile REG_SENSOR_LUT_MECH registration failed");
-    map.add_register(RegEntry::ro(REG_RAW_ANGLE, 4))
-        .expect("multi_motor_profile REG_RAW_ANGLE registration failed");
-    map.add_register(RegEntry::rw(REG_REBOOT_APP, 1))
-        .expect("multi_motor_profile REG_REBOOT_APP registration failed");
-    map.add_register(RegEntry::rw(REG_I2C_PROXY_CMD, 1))
-        .expect("multi_motor_profile REG_I2C_PROXY_CMD registration failed");
-    map.add_register(RegEntry::ro(REG_I2C_PROXY_STATUS, 1))
-        .expect("multi_motor_profile REG_I2C_PROXY_STATUS registration failed");
-    map.add_register(RegEntry::rw(REG_I2C_PROXY_ADDR, 1))
-        .expect("multi_motor_profile REG_I2C_PROXY_ADDR registration failed");
-    map.add_register(RegEntry::rw(REG_I2C_PROXY_LEN, 1))
-        .expect("multi_motor_profile REG_I2C_PROXY_LEN registration failed");
-    map.add_register(RegEntry::rw(REG_I2C_PROXY_REG, 1))
-        .expect("multi_motor_profile REG_I2C_PROXY_REG registration failed");
-    map.add_register(RegEntry::rw(REG_I2C_PROXY_DATA, 8))
-        .expect("multi_motor_profile REG_I2C_PROXY_DATA registration failed");
+    for &(off, width) in &[
+        (REG_SCHEMA_HASH, 4u8),
+        (REG_MAG_SLOT0, 16),
+        (REG_MAG_SLOT1, 16),
+        (REG_MAG_SLOT2, 16),
+        (REG_MAG_SLOT3, 16),
+        (REG_SENSOR_LUT_FLAGS, 1),
+        (REG_SENSOR_LUT_LEN, 1),
+        (REG_RAW_ANGLE, 4),
+        (REG_I2C_PROXY_STATUS, 1),
+    ] {
+        add(map, RegEntry::ro(off, width));
+    }
     let _ = map.set(REG_SCHEMA_HASH, &SCHEMA_HASH.to_le_bytes());
     sync_rw_from_bridge_multi(map);
 }
@@ -1428,5 +1446,24 @@ mod tests {
         let mut sb = [0u8; 1];
         map.get(REG_I2C_PROXY_STATUS, &mut sb).unwrap();
         assert_eq!(sb[0], 0x04);
+    }
+
+    #[test]
+    fn set_zero_cmd_register_is_mapped_and_self_clears() {
+        assert_eq!(REG_SET_ZERO_CMD, 0x03E4);
+        assert_eq!(REG_SET_ZERO_CMD % 4, 0);
+
+        let clock = NullClock;
+        let mut map = multi_motor_profile([MotorConfig::new(&clock), MotorConfig::new(&clock)]);
+
+        let off = REG_SET_ZERO_CMD.to_be_bytes();
+        map.write_phase(&[off[0], off[1], 1]).unwrap();
+        let mut b = [0xFFu8; 1];
+        map.get(REG_SET_ZERO_CMD, &mut b).unwrap();
+        assert_eq!(b[0], 0, "REG_SET_ZERO_CMD must self-clear after non-zero write");
+
+        map.write_phase(&[off[0], off[1], 2]).unwrap();
+        map.get(REG_SET_ZERO_CMD, &mut b).unwrap();
+        assert_eq!(b[0], 0, "REG_SET_ZERO_CMD must self-clear for midpoint command");
     }
 }

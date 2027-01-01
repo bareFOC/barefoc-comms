@@ -20,7 +20,7 @@ use crate::profile::{
     REG_JOINT3_NAME, REG_MAG_SLOT0, REG_MAG_SLOT1, REG_MAG_SLOT2, REG_MAG_SLOT3, REG_MOTOR_SELECT,
     REG_RAW_ANGLE, REG_REBOOT_APP, REG_SENSOR_ANGLE_PLANES, REG_SENSOR_LUT_CTRL,
     REG_SENSOR_LUT_FLAGS, REG_SENSOR_LUT_INDEX, REG_SENSOR_LUT_LEN, REG_SENSOR_LUT_MECH,
-    REG_SENSOR_LUT_RAW, REG_SENSOR_MAP,
+    REG_SENSOR_LUT_RAW, REG_SENSOR_MAP, REG_SET_ZERO_CMD,
 };
 use crate::sensor_lut_bridge::SensorLutStaging;
 use crate::table::{RegMap, WriteHookFn};
@@ -140,6 +140,7 @@ pub fn seed_extended_profile_registers<
     let _ = map.set(REG_I2C_PROXY_LEN, &[0]);
     let _ = map.set(REG_I2C_PROXY_REG, &[0]);
     let _ = map.set(REG_I2C_PROXY_DATA, &[0u8; 8]);
+    let _ = map.set(REG_SET_ZERO_CMD, &[0]);
 
     let lut0 = &lut_staging.luts[0];
     let _ = map.set(REG_SENSOR_LUT_CTRL, &[0]);
@@ -445,6 +446,7 @@ pub struct ExtendedProfileHooks<const N: usize, B: RegisterBridge> {
     pub sensor_slot_config: WriteHookFn<MultiMotorState<N, B>>,
     pub sensor_angle_planes: WriteHookFn<MultiMotorState<N, B>>,
     pub name_write: WriteHookFn<MultiMotorState<N, B>>,
+    pub set_zero_cmd: WriteHookFn<MultiMotorState<N, B>>,
 }
 
 /// Attach all extended profile write hooks (scan, proxy, LUT, reboot-app,
@@ -479,6 +481,7 @@ pub fn register_extended_profile_hooks<
     let _ = map.set_write_hook(REG_I2C_PROXY_LEN, hooks.i2c_proxy_len);
     let _ = map.set_write_hook(REG_I2C_PROXY_REG, hooks.i2c_proxy_reg);
     let _ = map.set_write_hook(REG_I2C_PROXY_DATA, hooks.i2c_proxy_data);
+    let _ = map.set_write_hook(REG_SET_ZERO_CMD, hooks.set_zero_cmd);
     for i in 0..4usize {
         let _ = map.set_write_hook(OFF_T0 + (i as u16) * 4, hooks.sensor_slot_config);
         let _ = map.set_write_hook(OFF_A0 + (i as u16) * 4, hooks.sensor_slot_config);
