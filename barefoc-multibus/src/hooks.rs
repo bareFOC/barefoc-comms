@@ -72,6 +72,27 @@ pub const fn sensor_slot_control_table_offset(offset: u16) -> Option<usize> {
     }
 }
 
+/// If `offset` addresses `Sensor{0..3}BusAddr`, return the 0-based slot index.
+pub const fn sensor_slot_bus_addr_index(offset: u16) -> Option<usize> {
+    const OFF_A0: u16 = RegisterId::Sensor0BusAddr.aligned_offset();
+    if offset >= OFF_A0 && offset < OFF_A0 + 16 {
+        Some((offset - OFF_A0) as usize / 4)
+    } else {
+        None
+    }
+}
+
+/// Validate a 7-bit I2C sensor bus address write.
+///
+/// Allows `0x00` (unassigned), standard 7-bit addresses `0x08..=0x77`, and
+/// `0x78` (used by MagnTek/TI TMAG5273-C hardware variants). Rejects reserved
+/// low addresses `0x01..=0x07` (such as a stray `SensorType::Tmag5273 = 0x02`)
+/// and out-of-range values `0x79..=0xFF`.
+#[inline]
+pub const fn is_valid_i2c_sensor_addr(addr: u8) -> bool {
+    addr == 0 || (addr >= 0x08 && addr <= 0x78)
+}
+
 /// Validate a raw coupling-mask write byte. Returns `None` if reserved bits
 /// (`!0x3F`) are set (caller should self-clear/reject).
 #[inline]
@@ -709,6 +730,21 @@ mod tests {
         assert_eq!(sensor_slot_control_table_offset(OFF_T1), Some(REG_SENSOR0_TYPE + 0x20));
         assert_eq!(sensor_slot_control_table_offset(OFF_A2), Some(REG_SENSOR0_BUS_ADDR + 2));
         assert_eq!(sensor_slot_control_table_offset(0), None);
+        assert_eq!(sensor_slot_bus_addr_index(OFF_A2), Some(2));
+        assert_eq!(sensor_slot_bus_addr_index(OFF_T1), None);
+    }
+
+    #[test]
+    fn validates_i2c_sensor_addresses() {
+        assert!(is_valid_i2c_sensor_addr(0x00)); // unassigned
+        assert!(is_valid_i2c_sensor_addr(0x22)); // TMAG5273-B
+        assert!(is_valid_i2c_sensor_addr(0x35)); // TMAG5273-A
+        assert!(is_valid_i2c_sensor_addr(0x78)); // TMAG5273-C
+        assert!(!is_valid_i2c_sensor_addr(0x01));
+        assert!(!is_valid_i2c_sensor_addr(0x02)); // stray SensorType::Tmag5273
+        assert!(!is_valid_i2c_sensor_addr(0x07));
+        assert!(!is_valid_i2c_sensor_addr(0x79));
+        assert!(!is_valid_i2c_sensor_addr(0xFF));
     }
 
     #[test]
