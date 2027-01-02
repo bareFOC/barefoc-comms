@@ -15,12 +15,13 @@ use barefoc_drivers::comms::RegisterBridge;
 
 use crate::profile::{
     sync_rw_from_bridge_multi, MultiMotorState, REG_BOARD_NAME, REG_COUPLING_MASK_OFFSET,
-    REG_I2C_PROXY_ADDR, REG_I2C_PROXY_CMD, REG_I2C_PROXY_DATA, REG_I2C_PROXY_LEN,
-    REG_I2C_PROXY_REG, REG_I2C_PROXY_STATUS, REG_JOINT0_NAME, REG_JOINT1_NAME, REG_JOINT2_NAME,
-    REG_JOINT3_NAME, REG_MAG_SLOT0, REG_MAG_SLOT1, REG_MAG_SLOT2, REG_MAG_SLOT3, REG_MOTOR_SELECT,
-    REG_RAW_ANGLE, REG_REBOOT_APP, REG_SENSOR_ANGLE_PLANES, REG_SENSOR_LUT_CTRL,
-    REG_SENSOR_LUT_FLAGS, REG_SENSOR_LUT_INDEX, REG_SENSOR_LUT_LEN, REG_SENSOR_LUT_MECH,
-    REG_SENSOR_LUT_RAW, REG_SENSOR_MAP, REG_SET_ZERO_CMD,
+    REG_DISABLE_MODES, REG_I2C_PROXY_ADDR, REG_I2C_PROXY_CMD, REG_I2C_PROXY_DATA,
+    REG_I2C_PROXY_LEN, REG_I2C_PROXY_REG, REG_I2C_PROXY_STATUS, REG_I2C1_DIAG, REG_JOINT0_NAME,
+    REG_JOINT1_NAME, REG_JOINT2_NAME, REG_JOINT3_NAME, REG_MAG_SLOT0, REG_MAG_SLOT1, REG_MAG_SLOT2,
+    REG_MAG_SLOT3, REG_MOTOR_SELECT, REG_RAW_ANGLE, REG_REBOOT_APP, REG_SENSOR_ANGLE_PLANES,
+    REG_SENSOR_FAULT_CAUSE, REG_SENSOR_LUT_CTRL, REG_SENSOR_LUT_FLAGS, REG_SENSOR_LUT_INDEX,
+    REG_SENSOR_LUT_LEN, REG_SENSOR_LUT_MECH, REG_SENSOR_LUT_RAW, REG_SENSOR_MAG_RANGES,
+    REG_SENSOR_MAP, REG_SET_ZERO_CMD,
 };
 use crate::sensor_lut_bridge::SensorLutStaging;
 use crate::table::{RegMap, WriteHookFn};
@@ -52,6 +53,39 @@ pub fn apply_angle_planes_write(offset: u16, bytes: &[u8], table: &mut ControlTa
         if slot < 4 {
             let plane = if raw <= 2 { raw } else { 0 };
             table.set_sensor_angle_plane(slot, plane);
+            dirty |= 1u8 << slot;
+        }
+    }
+    dirty
+}
+
+/// Apply a MultiBus write to `REG_SENSOR_MAG_RANGES`, masking each byte with
+/// `0x03` (`bit 0` = `Z_RANGE`, `bit 1` = `X_Y_RANGE`) and returning the bitmask
+/// of updated sensor slots (`bit 0..3`).
+pub fn apply_mag_ranges_write(offset: u16, bytes: &[u8], table: &mut ControlTable) -> u8 {
+    let start_slot = offset.saturating_sub(REG_SENSOR_MAG_RANGES) as usize;
+    let mut dirty = 0u8;
+    for (i, &raw) in bytes.iter().enumerate() {
+        let slot = start_slot + i;
+        if slot < 4 {
+            table.set_sensor_mag_range(slot, raw & 0x03);
+            dirty |= 1u8 << slot;
+        }
+    }
+    dirty
+}
+
+/// Apply a MultiBus write to `REG_DISABLE_MODES`, clamping values other than `1`
+/// (`Brake`) to `0` (`Coast`), and returning the bitmask of updated motor slots
+/// (`bit 0..3`).
+pub fn apply_disable_modes_write(offset: u16, bytes: &[u8], table: &mut ControlTable) -> u8 {
+    let start_slot = offset.saturating_sub(REG_DISABLE_MODES) as usize;
+    let mut dirty = 0u8;
+    for (i, &raw) in bytes.iter().enumerate() {
+        let slot = start_slot + i;
+        if slot < 4 {
+            let mode = if raw == 1 { 1 } else { 0 };
+            table.set_disable_mode(slot, mode);
             dirty |= 1u8 << slot;
         }
     }
@@ -185,6 +219,22 @@ pub fn seed_extended_profile_registers<
         table.sensor_angle_plane(3),
     ];
     let _ = map.set(REG_SENSOR_ANGLE_PLANES, &planes);
+
+    let ranges = [
+        table.sensor_mag_range(0),
+        table.sensor_mag_range(1),
+        table.sensor_mag_range(2),
+        table.sensor_mag_range(3),
+    ];
+    let _ = map.set(REG_SENSOR_MAG_RANGES, &ranges);
+
+    let disable_modes = [
+        table.disable_mode(0),
+        table.disable_mode(1),
+        table.disable_mode(2),
+        table.disable_mode(3),
+    ];
+    let _ = map.set(REG_DISABLE_MODES, &disable_modes);
 
     let mut bname_buf = [0u8; 16];
     let bname = table.board_name();
@@ -466,6 +516,8 @@ pub struct ExtendedProfileHooks<const N: usize, B: RegisterBridge> {
     pub i2c_proxy_data: WriteHookFn<MultiMotorState<N, B>>,
     pub sensor_slot_config: WriteHookFn<MultiMotorState<N, B>>,
     pub sensor_angle_planes: WriteHookFn<MultiMotorState<N, B>>,
+    pub sensor_mag_ranges: WriteHookFn<MultiMotorState<N, B>>,
+    pub disable_modes: WriteHookFn<MultiMotorState<N, B>>,
     pub name_write: WriteHookFn<MultiMotorState<N, B>>,
     pub set_zero_cmd: WriteHookFn<MultiMotorState<N, B>>,
 }
@@ -508,6 +560,8 @@ pub fn register_extended_profile_hooks<
         let _ = map.set_write_hook(OFF_A0 + (i as u16) * 4, hooks.sensor_slot_config);
     }
     let _ = map.set_write_hook(REG_SENSOR_ANGLE_PLANES, hooks.sensor_angle_planes);
+    let _ = map.set_write_hook(REG_SENSOR_MAG_RANGES, hooks.sensor_mag_ranges);
+    let _ = map.set_write_hook(REG_DISABLE_MODES, hooks.disable_modes);
     let _ = map.set_write_hook(REG_BOARD_NAME, hooks.name_write);
     for &j_off in &[
         REG_JOINT0_NAME,
@@ -582,6 +636,16 @@ pub trait TargetSyncHost<B: RegisterBridge> {
     /// Read and encode a single read-only `RegisterId` for selected motor `sel`
     /// (board-global registers route to motor 0).
     fn read_ro_register(&self, id: RegisterId, sel: usize) -> Option<([u8; 16], usize)>;
+
+    /// Return the per-motor `SENSOR_FAULT` sub-cause diagnostic bytes (`0..=3`).
+    fn sensor_fault_causes(&self) -> [u8; 4] {
+        [0; 4]
+    }
+
+    /// Return the 4-byte `I2C1` runtime error diagnostic snapshot (`0x03EC..=0x03EF`).
+    fn i2c1_diag(&self) -> [u8; 4] {
+        [0; 4]
+    }
 }
 
 /// Orchestrate a full chunked telemetry sync into `RegMap` in order:
@@ -635,10 +699,15 @@ pub fn sync_telemetry_all_chunked<
         });
     }
 
+    let mut aborted = false;
     if (flags.rw_dirty || handler_rw_dirty) && !flags.write_pending {
         with_map(false, &mut |map| {
+            if map.handler().selected() != live_selected {
+                aborted = true;
+                return;
+            }
             let calib_cmd = if flags.rw_dirty {
-                let sel = (map.handler().selected() as usize).min(N.saturating_sub(1));
+                let sel = (live_selected as usize).min(N.saturating_sub(1));
                 Some(host.calib_cmd_for_motor(sel))
             } else {
                 None
@@ -647,6 +716,12 @@ pub fn sync_telemetry_all_chunked<
         });
     } else if flags.rw_dirty && flags.write_pending {
         host.remark_rw_dirty();
+    }
+    if aborted {
+        if flags.rw_dirty {
+            host.remark_rw_dirty();
+        }
+        return;
     }
 
     sync_hil_telemetry_chunked(&hil, |f| with_map(false, f));
@@ -677,13 +752,41 @@ pub fn sync_telemetry_all_chunked<
         None
     };
     with_map(false, &mut |map| {
+        if map.handler().selected() != live_selected {
+            aborted = true;
+            return;
+        }
         sync_lut_metadata(map, lut.flags, lut.len, lut.raw_angle, staged);
     });
+    if aborted {
+        return;
+    }
 
+    let fault_causes = host.sensor_fault_causes();
+    let i2c1_diag = host.i2c1_diag();
+    with_map(true, &mut |map| {
+        let _ = map.set(REG_SENSOR_FAULT_CAUSE, &fault_causes);
+        let _ = map.set(REG_I2C1_DIAG, &i2c1_diag);
+    });
+
+    let aborted = core::cell::Cell::new(false);
     sync_read_only_registers_chunked(
-        |id| host.read_ro_register(id, sel),
+        |id| {
+            if aborted.get() {
+                None
+            } else {
+                host.read_ro_register(id, sel)
+            }
+        },
         |offset, bytes| {
+            if aborted.get() {
+                return;
+            }
             with_map(true, &mut |map| {
+                if map.handler().selected() != live_selected {
+                    aborted.set(true);
+                    return;
+                }
                 let _ = map.set(offset, bytes);
             });
         },
@@ -721,6 +824,42 @@ mod tests {
         assert_eq!(table.sensor_angle_plane(0), 1);
         assert_eq!(table.sensor_angle_plane(1), 0); // clamped out-of-range
         assert_eq!(table.sensor_angle_plane(2), 2);
+    }
+
+    #[test]
+    fn applies_mag_ranges() {
+        let mut table = ControlTable::new();
+        let dirty = apply_mag_ranges_write(REG_SENSOR_MAG_RANGES, &[0x00, 0xFF, 0x02, 0x01], &mut table);
+        assert_eq!(dirty, 0b1111);
+        assert_eq!(table.sensor_mag_range(0), 0x00);
+        assert_eq!(table.sensor_mag_range(1), 0x03); // masked & 0x03
+        assert_eq!(table.sensor_mag_range(2), 0x02);
+        assert_eq!(table.sensor_mag_range(3), 0x01);
+
+        let dirty2 = apply_mag_ranges_write(REG_SENSOR_MAG_RANGES + 2, &[0x00], &mut table);
+        assert_eq!(dirty2, 0b0100);
+        assert_eq!(table.sensor_mag_range(2), 0x00);
+        assert_eq!(table.sensor_mag_range(0), 0x00);
+        assert_eq!(table.sensor_mag_range(1), 0x03);
+        assert_eq!(table.sensor_mag_range(3), 0x01);
+    }
+
+    #[test]
+    fn applies_disable_modes() {
+        let mut table = ControlTable::new();
+        let dirty = apply_disable_modes_write(REG_DISABLE_MODES, &[1, 0, 2, 0xFF], &mut table);
+        assert_eq!(dirty, 0b1111);
+        assert_eq!(table.disable_mode(0), 1);
+        assert_eq!(table.disable_mode(1), 0);
+        assert_eq!(table.disable_mode(2), 0); // clamped
+        assert_eq!(table.disable_mode(3), 0); // erased/unknown clamped to Coast
+
+        let dirty2 = apply_disable_modes_write(REG_DISABLE_MODES + 2, &[1], &mut table);
+        assert_eq!(dirty2, 0b0100);
+        assert_eq!(table.disable_mode(0), 1);
+        assert_eq!(table.disable_mode(1), 0);
+        assert_eq!(table.disable_mode(2), 1);
+        assert_eq!(table.disable_mode(3), 0);
     }
 
     #[test]
@@ -932,7 +1071,7 @@ mod tests {
             }
         }
 
-        fn make_test_map() -> RegMap<MultiMotorState<2, TestBridge>, 1008, 228> {
+        fn make_test_map() -> RegMap<MultiMotorState<2, TestBridge>, 1024, 228> {
             let mut map = RegMap::new(MultiMotorState::new([
                 TestBridge { rw_val: 9, ro_val: 0 },
                 TestBridge { rw_val: 8, ro_val: 0 },
@@ -1131,6 +1270,120 @@ mod tests {
             assert_eq!(buf[0], 2);
             map.get(REG_SENSOR_LUT_LEN, &mut buf[..1]).unwrap();
             assert_eq!(buf[0], 5);
+        }
+
+        #[test]
+        fn sync_telemetry_all_chunked_aborts_on_mid_pass_motor_select() {
+            let mut map = make_test_map();
+            let copy_rw_calls = RefCell::new(Vec::new());
+            let events = RefCell::new(Vec::new());
+            let scan_called = RefCell::new(false);
+            let proxy_called = RefCell::new(false);
+            let ro_calls = RefCell::new(0usize);
+
+            let mut host = FakeSyncHost {
+                flags: SyncDirtyFlags {
+                    rw_dirty: true,
+                    scan_dirty: false,
+                    proxy_dirty: false,
+                    write_pending: false,
+                },
+                remarked_rw_dirty: false,
+                coupling: 0x00,
+                smap: [0, 1, 2, 3],
+                hil: HilTelemetrySnapshot::default(),
+                motors: [
+                    TestBridge { rw_val: 1, ro_val: 0xAA },
+                    TestBridge { rw_val: 2, ro_val: 0xBB },
+                ],
+                calib_cmds: [0x0C, 0x0D],
+                mags: [[0.0; 4]; 4],
+                scan_count: 0,
+                scan_records: [[0; 4]; SCAN_SENSOR_SLOTS],
+                proxy_data: [0; SENSOR_PROXY_MAX_LEN],
+                proxy_status: 0,
+                lut: LutMetadataSnapshot {
+                    flags: 0x03,
+                    len: 7,
+                    staged_index: 1,
+                    staged_raw: 0.5,
+                    staged_mech: 0.75,
+                    staged_dirty: true,
+                    raw_angle: 3.14,
+                },
+                copy_rw_calls: &copy_rw_calls,
+                events: &events,
+                scan_called: &scan_called,
+                proxy_called: &proxy_called,
+            };
+
+            // Simulate an I2C write ISR firing motor_select_hook to switch from
+            // motor 0 -> motor 1 right before the LUT / REG_RAW_ANGLE chunk.
+            let mut chunk_idx = 0usize;
+            sync_telemetry_all_chunked(&mut host, |is_ro, f| {
+                chunk_idx += 1;
+                if !is_ro && chunk_idx == 15 {
+                    map.handler().set_selected(1);
+                }
+                if is_ro {
+                    *ro_calls.borrow_mut() += 1;
+                }
+                f(&mut map);
+            });
+
+            // Must have aborted before writing motor 0's LUT / raw_angle or any RO registers.
+            assert_eq!(*ro_calls.borrow(), 0);
+            let mut buf = [0u8; 4];
+            map.get(REG_SENSOR_LUT_LEN, &mut buf[..1]).unwrap();
+            assert_eq!(buf[0], 0);
+            map.get(REG_RAW_ANGLE, &mut buf).unwrap();
+            assert_eq!(f32::from_le_bytes(buf), 0.0);
+        }
+
+        #[test]
+        fn sync_telemetry_all_chunked_writes_sensor_fault_cause_without_byte0_corruption() {
+            let mut map = make_test_map();
+            let copy_rw_calls = RefCell::new(Vec::new());
+            let events = RefCell::new(Vec::new());
+            let scan_called = RefCell::new(false);
+            let proxy_called = RefCell::new(false);
+            let mut host = FakeSyncHost {
+                flags: SyncDirtyFlags::default(),
+                remarked_rw_dirty: false,
+                coupling: 0,
+                smap: [0, 1, 2, 3],
+                hil: HilTelemetrySnapshot::default(),
+                motors: [
+                    TestBridge { rw_val: 0, ro_val: 0 },
+                    TestBridge { rw_val: 0, ro_val: 0 },
+                ],
+                calib_cmds: [0; 2],
+                mags: [[0.0; 4]; 4],
+                scan_count: 0,
+                scan_records: [[0; 4]; SCAN_SENSOR_SLOTS],
+                proxy_data: [0; SENSOR_PROXY_MAX_LEN],
+                proxy_status: 0,
+                lut: LutMetadataSnapshot::default(),
+                copy_rw_calls: &copy_rw_calls,
+                events: &events,
+                scan_called: &scan_called,
+                proxy_called: &proxy_called,
+            };
+
+            sync_telemetry_all_chunked(&mut host, |_is_ro, f| f(&mut map));
+
+            // Default sensor_fault_causes() and i2c1_diag() return [0, 0, 0, 0]; verify wire reads.
+            let off = REG_SENSOR_FAULT_CAUSE.to_be_bytes();
+            map.write_phase(&[off[0], off[1]]).unwrap();
+            let mut wire = [0xAAu8; 4];
+            assert_eq!(map.read_phase(4, &mut wire).unwrap(), 4);
+            assert_eq!(wire, [0, 0, 0, 0]);
+
+            let diag_off = REG_I2C1_DIAG.to_be_bytes();
+            map.write_phase(&[diag_off[0], diag_off[1]]).unwrap();
+            let mut diag_wire = [0xAAu8; 4];
+            assert_eq!(map.read_phase(4, &mut diag_wire).unwrap(), 4);
+            assert_eq!(diag_wire, [0, 0, 0, 0]);
         }
     }
 }

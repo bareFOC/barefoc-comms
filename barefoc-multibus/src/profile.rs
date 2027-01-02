@@ -28,6 +28,10 @@ pub const REG_JOINT3_NAME: u16 = 0x035C;
 /// Pinned 4-byte per-slot TMAG5273 CORDIC angle plane selector (`[S0, S1, S2, S3]`: `0=XY`, `1=YZ`, `2=XZ`).
 pub const REG_SENSOR_ANGLE_PLANES: u16 = 0x0368;
 
+/// Pinned 4-byte per-slot TMAG5273 magnetic measurement range (`[S0, S1, S2, S3]`:
+/// bit 0 = `Z_RANGE`, bit 1 = `X_Y_RANGE`; `0`=Low high-sensitivity, `1`=High wide-range; default `0x03`).
+pub const REG_SENSOR_MAG_RANGES: u16 = 0x036C;
+
 /// Universal register offset for SaveConfig command trigger (pinned, 4-byte aligned).
 ///
 /// Pinned at `0x0370` (top of the 896-byte MultiBus bank) so adding entries to
@@ -117,6 +121,24 @@ pub const REG_I2C_PROXY_DATA: u16 = 0x03DC;
 ///   `zero_offset` by `(min + max) * 0.5` and re-centers valid soft limits to `[-half, +half]`.
 pub const REG_SET_ZERO_CMD: u16 = 0x03E4;
 
+/// Read-only `SENSOR_FAULT` (`0x1000`) sub-cause diagnostic bytes (`[u8; 4]`,
+/// `0x03E8..=0x03EB`), one byte per motor slot (`0..=3`):
+/// `0=None, 1=Disconnected, 2=CrcError, 3=MagFieldFault, 4=NonFinite, 5=AngleJump, 6=FrozenSample`.
+pub const REG_SENSOR_FAULT_CAUSE: u16 = 0x03E8;
+
+/// Read-only 4-byte `I2C1` runtime error diagnostic register (`0x03EC..=0x03EF`):
+/// - `byte 0`: wrapping count of non-timeout `I2C1` bus errors (NACK / Bus / Arbitration / Overrun)
+/// - `byte 1`: wrapping count of `read_sensor_async` timeout errors
+/// - `byte 2`: wrapping count of runtime `i2c1_bus.recover_bus()` calls
+/// - `byte 3`: last error tag (`bits [1:0]` = slot `0..=3`, `bits [3:2]` = kind `0=None, 1=Timeout, 2=BusErr, 3=Invalid`)
+pub const REG_I2C1_DIAG: u16 = 0x03EC;
+
+/// Pinned 4-byte per-motor disable mode (`[M0, M1, M2, M3]`, `0x03F0..=0x03F3`):
+/// `0` = Coast / Hi-Z (default), `1` = Brake / slow-decay short-brake.
+/// Unknown values / erased `0xFF` are clamped to `0` (`Coast`).
+/// Safety fault disarms always force Coast (Hi-Z).
+pub const REG_DISABLE_MODES: u16 = 0x03F0;
+
 /// Compile-time FNV-1a hash of the MultiBus register layout (`RegisterId::ALL` offsets/sizes
 /// plus pinned extension offsets). Host scripts check [`REG_SCHEMA_HASH`] at startup.
 pub const SCHEMA_HASH: u32 = {
@@ -194,7 +216,7 @@ pub fn save_config_hook<B: RegisterBridge>(
 /// Panics if any register fails registration.
 pub fn simplefoc_profile<B: RegisterBridge>(
     bridge: B,
-) -> RegMap<B, 1008, 228> {
+) -> RegMap<B, 1024, 228> {
     let mut map = RegMap::new(bridge);
     for id in RegisterId::ALL {
         if id == RegisterId::Position {
@@ -457,7 +479,7 @@ pub fn register_sensor_map_hook<CTX, const CAP: usize, const MAX: usize>(
 /// Panics if any register fails registration (zero silent drops).
 pub fn multi_motor_profile<const N: usize, B: RegisterBridge>(
     motors: [B; N],
-) -> RegMap<MultiMotorState<N, B>, 1008, 228> {
+) -> RegMap<MultiMotorState<N, B>, 1024, 228> {
     let mut map = RegMap::new(MultiMotorState::new(motors));
     fill_multi_motor_profile(&mut map);
     map
@@ -469,7 +491,7 @@ pub fn multi_motor_profile<const N: usize, B: RegisterBridge>(
 /// by-value return of [`multi_motor_profile`] (several KiB) can overflow
 /// the thread stack into adjacent statics — use this form there.
 pub fn multi_motor_profile_into<const N: usize, B: RegisterBridge>(
-    map: &mut RegMap<MultiMotorState<N, B>, 1008, 228>,
+    map: &mut RegMap<MultiMotorState<N, B>, 1024, 228>,
     motors: [B; N],
 ) {
     *map = RegMap::new(MultiMotorState::new(motors));
@@ -480,11 +502,11 @@ pub fn multi_motor_profile_into<const N: usize, B: RegisterBridge>(
 /// [`multi_motor_profile_into`]; `map` must already hold the final
 /// handler context (`RegMap::new(ctx)`).
 fn fill_multi_motor_profile<const N: usize, B: RegisterBridge>(
-    map: &mut RegMap<MultiMotorState<N, B>, 1008, 228>,
+    map: &mut RegMap<MultiMotorState<N, B>, 1024, 228>,
 ) {
     #[inline(never)]
     fn add<const N: usize, B: RegisterBridge>(
-        map: &mut RegMap<MultiMotorState<N, B>, 1008, 228>,
+        map: &mut RegMap<MultiMotorState<N, B>, 1024, 228>,
         entry: RegEntry<MultiMotorState<N, B>>,
     ) {
         map.add_register(entry).expect("reg_map");
@@ -522,6 +544,8 @@ fn fill_multi_motor_profile<const N: usize, B: RegisterBridge>(
     }
     for &(off, width) in &[
         (REG_SENSOR_ANGLE_PLANES, 4u8),
+        (REG_SENSOR_MAG_RANGES, 4u8),
+        (REG_DISABLE_MODES, 4u8),
         (REG_BOARD_NAME, 16),
         (REG_JOINT0_NAME, 12),
         (REG_JOINT1_NAME, 12),
@@ -550,6 +574,8 @@ fn fill_multi_motor_profile<const N: usize, B: RegisterBridge>(
         (REG_SENSOR_LUT_LEN, 1),
         (REG_RAW_ANGLE, 4),
         (REG_I2C_PROXY_STATUS, 1),
+        (REG_SENSOR_FAULT_CAUSE, 4),
+        (REG_I2C1_DIAG, 4),
     ] {
         add(map, RegEntry::ro(off, width));
     }
@@ -1465,5 +1491,99 @@ mod tests {
         map.write_phase(&[off[0], off[1], 2]).unwrap();
         map.get(REG_SET_ZERO_CMD, &mut b).unwrap();
         assert_eq!(b[0], 0, "REG_SET_ZERO_CMD must self-clear for midpoint command");
+    }
+
+    #[test]
+    fn sensor_fault_cause_register_is_mapped_ro_at_0x03e8() {
+        const STM32H5_REGMAP_CAP: usize = 1024;
+        assert_eq!(REG_SENSOR_FAULT_CAUSE, 0x03E8);
+        assert_eq!(REG_SENSOR_FAULT_CAUSE % 4, 0);
+        assert!(REG_SENSOR_FAULT_CAUSE > REG_SET_ZERO_CMD);
+        assert!(
+            usize::from(REG_SENSOR_FAULT_CAUSE) + 4 <= STM32H5_REGMAP_CAP,
+            "REG_SENSOR_FAULT_CAUSE (0x03E8..=0x03EB) must fit inside RegMap CAP={STM32H5_REGMAP_CAP}"
+        );
+
+        let clock = NullClock;
+        let mut map: RegMap<MultiMotorState<2, MotorConfig<NullClock>>, STM32H5_REGMAP_CAP, 228> =
+            RegMap::new(MultiMotorState::new([MotorConfig::new(&clock), MotorConfig::new(&clock)]));
+        multi_motor_profile_into(&mut map, [MotorConfig::new(&clock), MotorConfig::new(&clock)]);
+
+        // Host write must be rejected (read-only diagnostic register)
+        let off = REG_SENSOR_FAULT_CAUSE.to_be_bytes();
+        assert!(map.write_phase(&[off[0], off[1], 1, 2, 3, 4]).is_err());
+
+        // Firmware set succeeds and reads back cleanly within valid enum range 0..=6
+        for cause in 0u8..=6u8 {
+            let causes = [cause, (cause + 1) % 7, (cause + 2) % 7, (cause + 3) % 7];
+            map.set(REG_SENSOR_FAULT_CAUSE, &causes).unwrap();
+            let mut rb = [0u8; 4];
+            map.get(REG_SENSOR_FAULT_CAUSE, &mut rb).unwrap();
+            assert_eq!(rb, causes);
+            assert!(rb.iter().all(|&c| c <= 6));
+        }
+
+        // Verify wire read from latched pointer 0x03E8 returns the exact 4 bytes
+        let causes = [0u8, 1, 2, 6];
+        map.set(REG_SENSOR_FAULT_CAUSE, &causes).unwrap();
+        map.write_phase(&[off[0], off[1]]).unwrap();
+        let mut wire = [0u8; 4];
+        let n = map.read_phase(4, &mut wire).unwrap();
+        assert_eq!(n, 4);
+        assert_eq!(wire, causes);
+    }
+
+    #[test]
+    fn i2c1_diag_register_is_mapped_ro_at_0x03ec() {
+        const STM32H5_REGMAP_CAP: usize = 1024;
+        assert_eq!(REG_I2C1_DIAG, 0x03EC);
+        assert_eq!(REG_I2C1_DIAG % 4, 0);
+        assert!(usize::from(REG_I2C1_DIAG) + 4 <= STM32H5_REGMAP_CAP);
+
+        let clock = NullClock;
+        let mut map: RegMap<MultiMotorState<2, MotorConfig<NullClock>>, STM32H5_REGMAP_CAP, 228> =
+            RegMap::new(MultiMotorState::new([MotorConfig::new(&clock), MotorConfig::new(&clock)]));
+        multi_motor_profile_into(&mut map, [MotorConfig::new(&clock), MotorConfig::new(&clock)]);
+
+        // Host write must be rejected (read-only diagnostic register)
+        let off = REG_I2C1_DIAG.to_be_bytes();
+        assert!(map.write_phase(&[off[0], off[1], 1, 2, 3, 4]).is_err());
+
+        // Firmware set succeeds and wire read from latched pointer 0x03EC returns exact 4 bytes
+        let diag = [5u8, 2, 1, 0x09];
+        map.set(REG_I2C1_DIAG, &diag).unwrap();
+        map.write_phase(&[off[0], off[1]]).unwrap();
+        let mut wire = [0u8; 4];
+        let n = map.read_phase(4, &mut wire).unwrap();
+        assert_eq!(n, 4);
+        assert_eq!(wire, diag);
+    }
+
+    #[test]
+    fn disable_modes_register_is_mapped_rw_at_0x03f0() {
+        const STM32H5_REGMAP_CAP: usize = 1024;
+        assert_eq!(REG_DISABLE_MODES, 0x03F0);
+        assert_eq!(REG_DISABLE_MODES % 4, 0);
+        assert!(usize::from(REG_DISABLE_MODES) + 4 <= STM32H5_REGMAP_CAP);
+
+        let clock = NullClock;
+        let mut map: RegMap<MultiMotorState<2, MotorConfig<NullClock>>, STM32H5_REGMAP_CAP, 228> =
+            RegMap::new(MultiMotorState::new([MotorConfig::new(&clock), MotorConfig::new(&clock)]));
+        multi_motor_profile_into(&mut map, [MotorConfig::new(&clock), MotorConfig::new(&clock)]);
+
+        let off = REG_DISABLE_MODES.to_be_bytes();
+        // Default is 0 (Coast) for all 4 slots.
+        map.write_phase(&[off[0], off[1]]).unwrap();
+        let mut wire = [0xAAu8; 4];
+        let n = map.read_phase(4, &mut wire).unwrap();
+        assert_eq!(n, 4);
+        assert_eq!(wire, [0, 0, 0, 0]);
+
+        // Host RW write succeeds and reads back.
+        map.write_phase(&[off[0], off[1], 1, 0, 1, 0]).unwrap();
+        map.write_phase(&[off[0], off[1]]).unwrap();
+        let n = map.read_phase(4, &mut wire).unwrap();
+        assert_eq!(n, 4);
+        assert_eq!(wire, [1, 0, 1, 0]);
     }
 }
